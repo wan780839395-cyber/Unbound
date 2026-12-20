@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   streamWithFallbackRouting,
   type ActiveGenerationHandle,
@@ -317,7 +318,8 @@ export const TheaterView: React.FC<TheaterViewProps> = ({
     await triggerModelGeneration(nextSession);
   }, [activeSession, draft, onCreateFreeSession, onSaveSession, streaming, triggerModelGeneration]);
 
-  // Built-in local streaming demo (works offline without API keys, verifies SSE & sandboxed card)
+  // Built-in local streaming demo (works offline on Android/iOS without Vite dev server,
+  // and hits real Vite `/__dev_mock_sse` HTTP chunked stream on Windows Web preview)
   const runOfflineDemoStream = useCallback(async () => {
     if (streaming) return;
     let session = activeSession;
@@ -342,12 +344,70 @@ export const TheaterView: React.FC<TheaterViewProps> = ({
     await onSaveSession(latestSession);
 
     setStreaming(true);
-    setStatusLine('正在通过流式通道接收演示分片...');
 
     const parser = createSseParser();
     let chunks = 0;
     let acc = '';
 
+    const applyChunk = (rawChunk: string) => {
+      chunks += 1;
+      for (const ev of parser.feed(rawChunk)) {
+        const delta = extractOpenAISseDelta(ev);
+        if (delta?.content) {
+          acc += delta.content;
+          latestSession = {
+            ...latestSession,
+            messages: latestSession.messages.map((m) =>
+              m.id === turnId ? { ...m, content: acc, swipes: [acc] } : m,
+            ),
+          };
+          void onSaveSession(latestSession);
+        }
+      }
+    };
+
+    if (Capacitor.isNativePlatform()) {
+      setStatusLine('正在运行本地离线流式演示（真实对话请在「设置」配置模型路线）...');
+      let aborted = false;
+      const demoSegments = [
+        '纸页微微卷起，',
+        '装订线悄然松开。',
+        '「未完」剧场流式解析与零跳屏舞台已在真机就绪——',
+        '在底部「设置」填入你的云端或局域网模型端点后，',
+        '即可通过原生流式通道开启真正的无限续写。',
+      ];
+
+      const completed = (async () => {
+        for (const seg of demoSegments) {
+          if (aborted) break;
+          await new Promise((r) => setTimeout(r, 75));
+          if (aborted) break;
+          applyChunk(
+            `data: ${JSON.stringify({ choices: [{ delta: { content: seg }, finish_reason: null }] })}\n\n`,
+          );
+        }
+        if (!aborted) {
+          applyChunk('data: [DONE]\n\n');
+        }
+        activeGenRef.current = null;
+        setStreaming(false);
+        setStatusLine(
+          aborted
+            ? '已中止离线演示流'
+            : `离线演示完成 · 共解析 ${chunks} 块 SSE 分片（可在「设置」接入真实模型）`,
+        );
+      })();
+
+      activeGenRef.current = {
+        completed,
+        abort: async () => {
+          aborted = true;
+        },
+      };
+      return;
+    }
+
+    setStatusLine('正在通过流式通道接收演示分片...');
     const handle = await runtime.http.startStream(
       {
         url: '/__dev_mock_sse?delayMs=35',
@@ -355,22 +415,7 @@ export const TheaterView: React.FC<TheaterViewProps> = ({
         headers: { Accept: 'text/event-stream' },
       },
       {
-        onChunk: (rawChunk) => {
-          chunks += 1;
-          for (const ev of parser.feed(rawChunk)) {
-            const delta = extractOpenAISseDelta(ev);
-            if (delta?.content) {
-              acc += delta.content;
-              latestSession = {
-                ...latestSession,
-                messages: latestSession.messages.map((m) =>
-                  m.id === turnId ? { ...m, content: acc, swipes: [acc] } : m,
-                ),
-              };
-              void onSaveSession(latestSession);
-            }
-          }
-        },
+        onChunk: applyChunk,
         onDone: () => {
           for (const ev of parser.flush()) {
             const delta = extractOpenAISseDelta(ev);

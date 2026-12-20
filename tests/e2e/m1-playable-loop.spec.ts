@@ -104,7 +104,38 @@ function makeTestEpubBuffer(): Buffer {
 }
 
 test.describe('Unbound M1 Playable Loop', () => {
-  test('reads EPUB in scrolled mode with vertical scrolling and in paginated mode with mouse drag', async ({
+  test('locks bottom dock on 390x844 mobile viewport and scrolls tall Settings/Tavern tabs cleanly', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+
+    const tabbar = page.locator('nav[role="tablist"]');
+    const tabs = ['tab-bookshelf', 'tab-theater', 'tab-tavern', 'tab-settings'] as const;
+
+    for (const tabId of tabs) {
+      await page.getByTestId(tabId).click();
+      await expect(tabbar).toBeVisible();
+      const box = await tabbar.boundingBox();
+      expect(box).not.toBeNull();
+      // Dock must be strictly pinned to bottom of 844px viewport (no white gap below, never pushed off-screen)
+      expect(Math.abs((box?.y ?? 0) + (box?.height ?? 0) - 844)).toBeLessThanOrEqual(2);
+    }
+
+    // Settings tab is tall: verify `.ub-main` scrolls while bottom dock stays fixed
+    const main = page.locator('main.ub-main');
+    const scrollable = await main.evaluate((el) => el.scrollHeight > el.clientHeight);
+    expect(scrollable).toBe(true);
+    await main.evaluate((el) => {
+      el.scrollTop = 320;
+    });
+    const scrolledTop = await main.evaluate((el) => el.scrollTop);
+    expect(scrolledTop).toBeGreaterThan(100);
+    const dockAfterScroll = await tabbar.boundingBox();
+    expect(Math.abs((dockAfterScroll?.y ?? 0) + (dockAfterScroll?.height ?? 0) - 844)).toBeLessThanOrEqual(2);
+  });
+
+  test('reads EPUB as one unbroken continuous receipt across chapters and supports mouse drag in paginated mode', async ({
     page,
   }) => {
     const errors: string[] = [];
@@ -119,36 +150,32 @@ test.describe('Unbound M1 Playable Loop', () => {
 
     await expect(page.getByTestId('book-card')).toContainText('测试卷宗');
     await page.getByTestId('btn-open-book').click();
+
+    // 1. Continuous receipt scroll: Chapter 1 and Chapter 2 are seamlessly stitched in one native scroller
+    const receipt = page.getByTestId('epub-receipt-scroll');
+    await expect(receipt).toBeVisible();
+    await expect(receipt).toContainText('第一章 暮雨');
+    await expect(receipt).toContainText('第二章 归途');
+
+    const receiptBox = await receipt.boundingBox();
+    expect(receiptBox).not.toBeNull();
+    await page.mouse.move(
+      (receiptBox?.x ?? 0) + (receiptBox?.width ?? 400) / 2,
+      (receiptBox?.y ?? 0) + (receiptBox?.height ?? 400) / 2,
+    );
+    await page.mouse.wheel(0, 700);
+    await expect.poll(() => receipt.evaluate((el) => el.scrollTop)).toBeGreaterThan(200);
+
+    // 2. Switch to paginated mode and verify horizontal mouse drag turns the page
+    await page.getByTestId('btn-toggle-epub-flow').click();
     await expect(page.getByTestId('epub-reader-host')).toBeVisible();
-
-    // Wait for foliate-js to load chapter 1 inside iframe
-    await expect
-      .poll(async () => {
-        const box = await page.getByTestId('epub-reader-host').boundingBox();
-        return box?.height ?? 0;
-      })
-      .toBeGreaterThan(200);
-
-    // Wait briefly for initial relocate & content render
     await page.waitForTimeout(500);
+    const beforeDragText = await page.locator('.ub-epub-pager').textContent();
 
-    // Verify scrolled mode mouse wheel actually advances progress fraction
-    const beforeWheelText = await page.locator('.ub-epub-pager').textContent();
     const hostBox = await page.getByTestId('epub-reader-host').boundingBox();
     expect(hostBox).not.toBeNull();
     const cx = (hostBox?.x ?? 0) + (hostBox?.width ?? 400) / 2;
     const cy = (hostBox?.y ?? 0) + (hostBox?.height ?? 400) / 2;
-    await page.mouse.move(cx, cy);
-    await page.mouse.wheel(0, 600);
-    await expect
-      .poll(async () => await page.locator('.ub-epub-pager').textContent())
-      .not.toBe(beforeWheelText);
-
-    // Switch to paginated mode and verify horizontal mouse drag turns the page
-    await page.getByTestId('btn-toggle-epub-flow').click();
-    await page.waitForTimeout(450);
-    const beforeDragText = await page.locator('.ub-epub-pager').textContent();
-
     await page.mouse.move(cx + 120, cy);
     await page.mouse.down();
     await page.mouse.move(cx - 120, cy, { steps: 6 });

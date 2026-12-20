@@ -18,14 +18,26 @@ declare module 'foliate-js/view.js' {
     getContents?: () => Array<{ doc: Document; index: number }>;
   }
 
+  export interface FoliateSection {
+    linear?: string;
+    id?: string;
+    createDocument?: () => Promise<Document>;
+    resolveHref?: (href: string) => string;
+  }
+
   export interface FoliateBook {
     metadata?: {
       title?: string | Record<string, string>;
       author?: string | Array<string | { name?: string }>;
     };
     toc?: FoliateTocItem[];
-    sections?: Array<{ linear?: string }>;
+    sections?: FoliateSection[];
+    resolveHref?: (href: string) => { index: number } | null;
+    loadBlob?: (href: string) => Promise<Blob | null>;
+    destroy?: () => void;
   }
+
+  export function makeBook(file: File | Blob | string): Promise<FoliateBook>;
 
   export interface FoliateViewElement extends HTMLElement {
     book?: FoliateBook;
