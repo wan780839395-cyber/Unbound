@@ -1,6 +1,163 @@
 import { expect, test } from '@playwright/test';
 
+function buildStoredZip(files: Array<{ name: string; data: Buffer }>): Buffer {
+  const crcTable = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let c = i;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[i] = c >>> 0;
+  }
+  const crc32 = (buf: Buffer): number => {
+    let crc = 0xffffffff;
+    for (let i = 0; i < buf.length; i += 1) crc = crcTable[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const file of files) {
+    const nameBuf = Buffer.from(file.name, 'utf8');
+    const crc = crc32(file.data);
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 6);
+    local.writeUInt16LE(0, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(file.data.length, 18);
+    local.writeUInt32LE(file.data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(local, 30);
+
+    const central = Buffer.alloc(46 + nameBuf.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0, 8);
+    central.writeUInt16LE(0, 10);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(file.data.length, 20);
+    central.writeUInt32LE(file.data.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    nameBuf.copy(central, 46);
+
+    localParts.push(local, file.data);
+    centralParts.push(central);
+    offset += local.length + file.data.length;
+  }
+
+  const centralBuf = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(files.length, 8);
+  eocd.writeUInt16LE(files.length, 10);
+  eocd.writeUInt32LE(centralBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+
+  return Buffer.concat([...localParts, centralBuf, eocd]);
+}
+
+function makeTestEpubBuffer(): Buffer {
+  const longParas = Array.from(
+    { length: 45 },
+    (_, i) =>
+      `<p>第 ${i + 1} 段：长街暮雨落下，旧书肆的木门微微开启，灯火在纸页上投出温润的光影，每一页都尚未收尾。</p>`,
+  ).join('\n');
+
+  const ch1 = `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第一章</title></head><body><h1>第一章 暮雨</h1>${longParas}</body></html>`;
+  const ch2 = `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第二章</title></head><body><h1>第二章 归途</h1><p>雨停之后的石阶格外安静。</p></body></html>`;
+  const nav = `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>目录</title></head><body><nav epub:type="toc"><ol><li><a href="ch1.xhtml">第一章 暮雨</a></li><li><a href="ch2.xhtml">第二章 归途</a></li></ol></nav></body></html>`;
+  const opf = `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="uid">urn:uuid:unbound-test-epub</dc:identifier>
+    <dc:title>测试卷宗</dc:title>
+    <dc:language>zh-CN</dc:language>
+    <meta property="dcterms:modified">2026-12-20T00:00:00Z</meta>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/><itemref idref="ch2"/></spine>
+</package>`;
+  const container = `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`;
+
+  return buildStoredZip([
+    { name: 'mimetype', data: Buffer.from('application/epub+zip', 'ascii') },
+    { name: 'META-INF/container.xml', data: Buffer.from(container, 'utf8') },
+    { name: 'OEBPS/content.opf', data: Buffer.from(opf, 'utf8') },
+    { name: 'OEBPS/nav.xhtml', data: Buffer.from(nav, 'utf8') },
+    { name: 'OEBPS/ch1.xhtml', data: Buffer.from(ch1, 'utf8') },
+    { name: 'OEBPS/ch2.xhtml', data: Buffer.from(ch2, 'utf8') },
+  ]);
+}
+
 test.describe('Unbound M1 Playable Loop', () => {
+  test('reads EPUB in scrolled mode with vertical scrolling and in paginated mode with mouse drag', async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.goto('/');
+    await page.getByTestId('input-import-book').setInputFiles({
+      name: '测试卷宗.epub',
+      mimeType: 'application/epub+zip',
+      buffer: makeTestEpubBuffer(),
+    });
+
+    await expect(page.getByTestId('book-card')).toContainText('测试卷宗');
+    await page.getByTestId('btn-open-book').click();
+    await expect(page.getByTestId('epub-reader-host')).toBeVisible();
+
+    // Wait for foliate-js to load chapter 1 inside iframe
+    await expect
+      .poll(async () => {
+        const box = await page.getByTestId('epub-reader-host').boundingBox();
+        return box?.height ?? 0;
+      })
+      .toBeGreaterThan(200);
+
+    // Wait briefly for initial relocate & content render
+    await page.waitForTimeout(500);
+
+    // Verify scrolled mode mouse wheel actually advances progress fraction
+    const beforeWheelText = await page.locator('.ub-epub-pager').textContent();
+    const hostBox = await page.getByTestId('epub-reader-host').boundingBox();
+    expect(hostBox).not.toBeNull();
+    const cx = (hostBox?.x ?? 0) + (hostBox?.width ?? 400) / 2;
+    const cy = (hostBox?.y ?? 0) + (hostBox?.height ?? 400) / 2;
+    await page.mouse.move(cx, cy);
+    await page.mouse.wheel(0, 600);
+    await expect
+      .poll(async () => await page.locator('.ub-epub-pager').textContent())
+      .not.toBe(beforeWheelText);
+
+    // Switch to paginated mode and verify horizontal mouse drag turns the page
+    await page.getByTestId('btn-toggle-epub-flow').click();
+    await page.waitForTimeout(450);
+    const beforeDragText = await page.locator('.ub-epub-pager').textContent();
+
+    await page.mouse.move(cx + 120, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx - 120, cy, { steps: 6 });
+    await page.mouse.up();
+    await expect
+      .poll(async () => await page.locator('.ub-epub-pager').textContent())
+      .not.toBe(beforeDragText);
+    expect(errors).toEqual([]);
+  });
   test('imports local TXT book, reads chapters, enters Unbound Theater with canon handoff, and isolates sandboxed HTML card', async ({
     page,
   }) => {

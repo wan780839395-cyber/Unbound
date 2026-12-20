@@ -19,7 +19,6 @@ export class CapacitorSqliteStorageAdapter implements StoragePort {
     }
     await this.db.open();
     await this.db.execute(`
-      PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS ub_records (
         collection TEXT NOT NULL,
         id TEXT NOT NULL,

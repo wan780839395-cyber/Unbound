@@ -8,6 +8,7 @@ native-plugins/**/.gradle/
 # Build outputs
 dist/
 dist-ssr/
+artifacts/
 *.local
 coverage/
 playwright-report/

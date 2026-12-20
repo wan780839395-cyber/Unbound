@@ -215,7 +215,7 @@ const AppShell: React.FC<{ runtime: AppRuntimePorts }> = ({ runtime }) => {
 
   if (readingBook) {
     return (
-      <div className="ub-shell">
+      <div className="ub-reader-shell">
         <BookReaderView
           book={readingBook}
           bookStore={bookStore}
@@ -374,11 +374,29 @@ export const App: React.FC = () => {
   return (
     <ThemeProvider storage={runtime?.storage ?? null}>
       {bootError ? (
-        <div style={{ padding: 24 }}>初始化失败：{bootError}</div>
+        <div
+          style={{
+            padding: 'calc(24px + env(safe-area-inset-top, 0px)) 20px 24px',
+            minHeight: '100dvh',
+            background: 'var(--ub-bg-canvas)',
+            color: 'var(--ub-text-primary)',
+          }}
+        >
+          初始化失败：{bootError}
+        </div>
       ) : runtime ? (
         <AppShell runtime={runtime} />
       ) : (
-        <div style={{ padding: 24 }}>正在唤醒未完底座...</div>
+        <div
+          style={{
+            padding: 'calc(24px + env(safe-area-inset-top, 0px)) 20px 24px',
+            minHeight: '100dvh',
+            background: 'var(--ub-bg-canvas)',
+            color: 'var(--ub-text-primary)',
+          }}
+        >
+          正在唤醒未完底座...
+        </div>
       )}
     </ThemeProvider>
   );

@@ -16,7 +16,10 @@ interface BookReaderViewProps {
   onStartTheaterFromBook: (handoff: CanonHandoff) => void;
 }
 
-function flattenToc(items: FoliateTocItem[] | undefined, depth = 0): Array<{ label: string; href: string; depth: number }> {
+function flattenToc(
+  items: FoliateTocItem[] | undefined,
+  depth = 0,
+): Array<{ label: string; href: string; depth: number }> {
   if (!items) return [];
   const out: Array<{ label: string; href: string; depth: number }> = [];
   for (const item of items) {
@@ -59,9 +62,14 @@ export const BookReaderView: React.FC<BookReaderViewProps> = ({
   const epubHostRef = useRef<HTMLDivElement | null>(null);
   const foliateViewRef = useRef<FoliateViewElement | null>(null);
   const [epubFlow, setEpubFlow] = useState<'scrolled' | 'paginated'>('scrolled');
+  const epubFlowRef = useRef<'scrolled' | 'paginated'>('scrolled');
   const [epubToc, setEpubToc] = useState<Array<{ label: string; href: string; depth: number }>>([]);
   const [currentTitle, setCurrentTitle] = useState(book.progress.chapterTitle || '正文');
   const [fraction, setFraction] = useState(book.progress.fraction || 0);
+
+  useEffect(() => {
+    epubFlowRef.current = epubFlow;
+  }, [epubFlow]);
 
   const epubCss = useMemo(
     () => `
@@ -71,12 +79,130 @@ export const BookReaderView: React.FC<BookReaderViewProps> = ({
         font-family: ${tokens.fontReading} !important;
         font-size: ${tokens.readingFontSizePx}px !important;
         line-height: ${tokens.readingLineHeight} !important;
+        ${epubFlow === 'paginated' ? 'user-select: none !important; -webkit-user-select: none !important; cursor: grab;' : ''}
       }
       a { color: ${tokens.accentSecondary} !important; }
       p { margin-bottom: ${tokens.paragraphGapEm}em !important; }
     `,
-    [tokens],
+    [epubFlow, tokens],
   );
+
+  // Keyboard navigation for EPUB (ArrowLeft / ArrowRight / PageUp / PageDown)
+  useEffect(() => {
+    if (book.format !== 'epub') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const view = foliateViewRef.current;
+      if (!view) return;
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+        e.preventDefault();
+        void view.next();
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault();
+        void view.prev();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [book.format]);
+
+  // Attach mouse drag, wheel, and tap-zone navigation inside each foliate-js chapter iframe
+  const bindEpubDocGestures = useCallback((doc: Document, view: FoliateViewElement) => {
+    if ((doc as unknown as Record<string, boolean>).__unboundGesturesBound) return;
+    (doc as unknown as Record<string, boolean>).__unboundGesturesBound = true;
+
+    let pointerStartX = 0;
+    let pointerStartY = 0;
+    let pointerDownAt = 0;
+    let pointerActive = false;
+    let lastWheelNavAt = 0;
+
+    // 1. Desktop mouse drag & touch horizontal swipe in paginated mode
+    doc.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      pointerActive = true;
+      pointerStartX = e.screenX;
+      pointerStartY = e.screenY;
+      pointerDownAt = Date.now();
+    });
+
+    const finishPointer = (e: PointerEvent) => {
+      if (!pointerActive) return;
+      pointerActive = false;
+      if (epubFlowRef.current !== 'paginated') return;
+
+      const dx = e.screenX - pointerStartX;
+      const dy = e.screenY - pointerStartY;
+      const elapsed = Date.now() - pointerDownAt;
+
+      // Drag / swipe turn page (mouse drag or touch swipe)
+      if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+        doc.getSelection?.()?.removeAllRanges();
+        if (dx < 0) void view.next();
+        else void view.prev();
+        return;
+      }
+
+      const sel = doc.getSelection?.();
+      if (sel && sel.toString().trim().length > 0) return;
+
+      // Quick tap on left/right 24% edge turns page (ignoring links)
+      const targetEl = e.target as HTMLElement | null;
+      if (elapsed < 320 && Math.abs(dx) < 10 && Math.abs(dy) < 10 && !targetEl?.closest('a,button')) {
+        const hostRect = epubHostRef.current?.getBoundingClientRect();
+        const relX = hostRect ? e.clientX - hostRect.left : e.clientX;
+        const width = hostRect?.width || window.innerWidth;
+        if (relX >= width * 0.74) {
+          void view.next();
+        } else if (relX <= width * 0.26) {
+          void view.prev();
+        }
+      }
+    };
+
+    doc.addEventListener('pointerup', finishPointer);
+    window.addEventListener('pointerup', finishPointer);
+
+    // 2. Mouse wheel navigation:
+    //    - In paginated mode: turn page
+    //    - In scrolled mode: forward wheel delta directly into foliate-js view.next(dist)/prev(dist)
+    //      so mouse wheel works reliably inside foliate-js closed Shadow DOM + iframe and crosses chapters cleanly!
+    doc.addEventListener(
+      'wheel',
+      (e: WheelEvent) => {
+        const now = Date.now();
+        const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        if (Math.abs(delta) < 4) return;
+
+        e.preventDefault();
+        if (epubFlowRef.current === 'paginated') {
+          if (now - lastWheelNavAt < 220) return;
+          lastWheelNavAt = now;
+          if (delta > 0) void view.next();
+          else void view.prev();
+          return;
+        }
+
+        // Scrolled mode: smooth pixel-step scrolling via foliate-js native scroll API
+        if (now - lastWheelNavAt < 90) return;
+        lastWheelNavAt = now;
+        const step = Math.max(120, Math.min(520, Math.round(Math.abs(delta))));
+        if (delta > 0) void view.next(step);
+        else void view.prev(step);
+      },
+      { passive: false },
+    );
+
+    // 3. Forward Arrow/PageUp/PageDown keys when focus is inside iframe
+    doc.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+        e.preventDefault();
+        void view.next();
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault();
+        void view.prev();
+      }
+    });
+  }, []);
 
   // Load TXT or EPUB
   useEffect(() => {
@@ -95,7 +221,10 @@ export const BookReaderView: React.FC<BookReaderViewProps> = ({
         if (book.format === 'txt') {
           const parsed = parseTxtBook(bytes);
           setTxtBook(parsed);
-          const safeIdx = Math.max(0, Math.min(book.progress.chapterIndex, parsed.chapters.length - 1));
+          const safeIdx = Math.max(
+            0,
+            Math.min(book.progress.chapterIndex, parsed.chapters.length - 1),
+          );
           setChapterIndex(safeIdx);
           setCurrentTitle(parsed.chapters[safeIdx]?.title ?? '正文');
           setFraction(parsed.chapters.length > 0 ? (safeIdx + 1) / parsed.chapters.length : 1);
@@ -109,6 +238,8 @@ export const BookReaderView: React.FC<BookReaderViewProps> = ({
 
         epubHostRef.current.innerHTML = '';
         const view = document.createElement('foliate-view') as FoliateViewElement;
+        view.style.position = 'absolute';
+        view.style.inset = '0';
         view.style.width = '100%';
         view.style.height = '100%';
         view.style.display = 'block';
@@ -145,8 +276,15 @@ export const BookReaderView: React.FC<BookReaderViewProps> = ({
           });
         }
 
-        view.renderer?.setAttribute('flow', epubFlow);
+        view.renderer?.setAttribute('flow', epubFlowRef.current);
         view.renderer?.setStyles?.(epubCss);
+
+        view.addEventListener('load', (ev) => {
+          const detail = (ev as CustomEvent).detail as { doc?: Document };
+          if (detail?.doc) {
+            bindEpubDocGestures(detail.doc, view);
+          }
+        });
 
         view.addEventListener('relocate', (ev) => {
           const detail = (ev as CustomEvent).detail as {
@@ -171,6 +309,10 @@ export const BookReaderView: React.FC<BookReaderViewProps> = ({
           lastLocation: book.progress.cfi,
           showTextStart: !book.progress.cfi,
         });
+        // Bind gestures for already-loaded initial contents too
+        for (const item of view.renderer?.getContents?.() ?? []) {
+          if (item.doc) bindEpubDocGestures(item.doc, view);
+        }
         setLoading(false);
       } catch (err) {
         if (!cancelled) {
@@ -230,7 +372,8 @@ export const BookReaderView: React.FC<BookReaderViewProps> = ({
       chapterIndex,
       chapterTitle: ch?.title ?? '正文',
       scrollRatio: ratio,
-      fraction: txtBook.chapters.length > 0 ? (chapterIndex + ratio) / txtBook.chapters.length : ratio,
+      fraction:
+        txtBook.chapters.length > 0 ? (chapterIndex + ratio) / txtBook.chapters.length : ratio,
     });
   }, [book.id, bookStore, chapterIndex, txtBook]);
 
@@ -238,7 +381,9 @@ export const BookReaderView: React.FC<BookReaderViewProps> = ({
     if (book.format === 'txt' && txtBook) {
       const el = txtScrollRef.current;
       const maxScroll = el ? Math.max(1, el.scrollHeight - el.clientHeight) : 1;
-      const scrollRatio = el ? Math.max(0.15, Math.min(1, (el.scrollTop + el.clientHeight) / (el.scrollHeight || 1))) : 1;
+      const scrollRatio = el
+        ? Math.max(0.15, Math.min(1, (el.scrollTop + el.clientHeight) / (el.scrollHeight || 1)))
+        : 1;
       const excerpt = extractTxtCanonExcerpt(
         txtBook.text,
         txtBook.chapters,
@@ -308,7 +453,15 @@ export const BookReaderView: React.FC<BookReaderViewProps> = ({
           >
             目录
           </button>
-          <span className="ub-muted" style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <span
+            className="ub-muted"
+            style={{
+              maxWidth: 220,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
             {book.title} · {currentTitle}
           </span>
         </div>
@@ -336,9 +489,10 @@ export const BookReaderView: React.FC<BookReaderViewProps> = ({
             <button
               type="button"
               className="ub-btn ub-btn-ghost"
+              data-testid="btn-toggle-epub-flow"
               onClick={() => setEpubFlow((f) => (f === 'scrolled' ? 'paginated' : 'scrolled'))}
             >
-              {epubFlow === 'scrolled' ? '切换翻页' : '切换滚动'}
+              {epubFlow === 'scrolled' ? '滚动中 → 切翻页' : '翻页中 → 切滚动'}
             </button>
           )}
           <button
@@ -357,7 +511,11 @@ export const BookReaderView: React.FC<BookReaderViewProps> = ({
           <aside className="ub-toc-drawer" data-testid="reader-toc">
             <div className="ub-card-header">
               <strong style={{ fontSize: 14 }}>目录</strong>
-              <button type="button" className="ub-btn ub-btn-ghost" onClick={() => setShowToc(false)}>
+              <button
+                type="button"
+                className="ub-btn ub-btn-ghost"
+                onClick={() => setShowToc(false)}
+              >
                 收起
               </button>
             </div>
@@ -435,25 +593,26 @@ export const BookReaderView: React.FC<BookReaderViewProps> = ({
           <div className="ub-epub-reader-wrap">
             {loading && <div className="ub-epub-loading">正在以 foliate-js 载入 EPUB...</div>}
             <div ref={epubHostRef} className="ub-epub-host" data-testid="epub-reader-host" />
-            {epubFlow === 'paginated' && (
-              <div className="ub-epub-pager">
-                <button
-                  type="button"
-                  className="ub-btn"
-                  onClick={() => void foliateViewRef.current?.prev()}
-                >
-                  上一页
-                </button>
-                <span className="ub-muted ub-mono">{Math.round(fraction * 100)}%</span>
-                <button
-                  type="button"
-                  className="ub-btn"
-                  onClick={() => void foliateViewRef.current?.next()}
-                >
-                  下一页
-                </button>
-              </div>
-            )}
+            <div className="ub-epub-pager">
+              <button
+                type="button"
+                className="ub-btn"
+                onClick={() => void foliateViewRef.current?.prev()}
+              >
+                {epubFlow === 'scrolled' ? '上一节' : '上一页'}
+              </button>
+              <span className="ub-muted ub-mono">
+                {Math.round(fraction * 100)}% ·{' '}
+                {epubFlow === 'scrolled' ? '滚轮/上下滑阅读' : '拖拽/滚轮/左右点或方向键翻页'}
+              </span>
+              <button
+                type="button"
+                className="ub-btn"
+                onClick={() => void foliateViewRef.current?.next()}
+              >
+                {epubFlow === 'scrolled' ? '下一节' : '下一页'}
+              </button>
+            </div>
           </div>
         )}
       </div>
