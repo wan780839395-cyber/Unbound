@@ -1,0 +1,26 @@
+[
+    {
+        "merged": "app.unbound.bridge.unbound-bridge-release-28:/animator/fragment_open_exit.xml",
+        "source": "app.unbound.bridge.unbound-bridge-fragment-1.8.9-11:/animator/fragment_open_exit.xml"
+    },
+    {
+        "merged": "app.unbound.bridge.unbound-bridge-release-28:/animator/fragment_close_exit.xml",
+        "source": "app.unbound.bridge.unbound-bridge-fragment-1.8.9-11:/animator/fragment_close_exit.xml"
+    },
+    {
+        "merged": "app.unbound.bridge.unbound-bridge-release-28:/animator/fragment_close_enter.xml",
+        "source": "app.unbound.bridge.unbound-bridge-fragment-1.8.9-11:/animator/fragment_close_enter.xml"
+    },
+    {
+        "merged": "app.unbound.bridge.unbound-bridge-release-28:/animator/fragment_fade_enter.xml",
+        "source": "app.unbound.bridge.unbound-bridge-fragment-1.8.9-11:/animator/fragment_fade_enter.xml"
+    },
+    {
+        "merged": "app.unbound.bridge.unbound-bridge-release-28:/animator/fragment_fade_exit.xml",
+        "source": "app.unbound.bridge.unbound-bridge-fragment-1.8.9-11:/animator/fragment_fade_exit.xml"
+    },
+    {
+        "merged": "app.unbound.bridge.unbound-bridge-release-28:/animator/fragment_open_enter.xml",
+        "source": "app.unbound.bridge.unbound-bridge-fragment-1.8.9-11:/animator/fragment_open_enter.xml"
+    }
+]

@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+native-plugins/unbound-bridge/node_modules/
+native-plugins/unbound-bridge/dist/
+
+# Build outputs
+dist/
+dist-ssr/
+*.local
+coverage/
+playwright-report/
+test-results/
+
+# Android native build artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/captures/
+android/.cxx/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# iOS native build artifacts
+ios/App/Pods/
+ios/App/build/
+ios/DerivedData/
+*.ipa
+*.xcarchive
+*.xcuserstate
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.log

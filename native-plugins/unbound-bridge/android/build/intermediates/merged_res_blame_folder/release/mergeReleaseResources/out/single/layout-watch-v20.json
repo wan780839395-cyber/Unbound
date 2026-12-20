@@ -1,0 +1,10 @@
+[
+    {
+        "merged": "app.unbound.bridge.unbound-bridge-release-28:/layout-watch-v20/abc_alert_dialog_button_bar_material.xml",
+        "source": "app.unbound.bridge.unbound-bridge-appcompat-1.7.1-18:/layout-watch-v20/abc_alert_dialog_button_bar_material.xml"
+    },
+    {
+        "merged": "app.unbound.bridge.unbound-bridge-release-28:/layout-watch-v20/abc_alert_dialog_title_material.xml",
+        "source": "app.unbound.bridge.unbound-bridge-appcompat-1.7.1-18:/layout-watch-v20/abc_alert_dialog_title_material.xml"
+    }
+]
