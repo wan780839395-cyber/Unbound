@@ -2,6 +2,8 @@
 node_modules/
 native-plugins/unbound-bridge/node_modules/
 native-plugins/unbound-bridge/dist/
+native-plugins/**/build/
+native-plugins/**/.gradle/
 
 # Build outputs
 dist/
