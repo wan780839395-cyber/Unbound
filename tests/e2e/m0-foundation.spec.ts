@@ -45,21 +45,30 @@ test.describe('Unbound M0 Foundation', () => {
     expect(turnText).toContain('「未完」的流式通道已经打通');
     expect(turnText).toContain('不受既定结局束缚');
 
-    // 4. Verify non-jumping scroll protection when user scrolls up before streaming more turns
-    // Add enough content so scrollHeight exceeds clientHeight, scroll to top, stream again, verify scrollTop stays 0
-    await page.getByTestId('btn-trigger-offline-sse').click();
-    await expect(page.getByTestId('theater-status')).toContainText('流式演示完成', {
-      timeout: 10_000,
-    });
+    // 4. Verify non-jumping scroll protection when conversation overflows and user scrolls up
     const stage = page.getByTestId('theater-stage');
+    const demoBtn = page.getByTestId('btn-trigger-offline-sse');
+    for (let i = 0; i < 6; i += 1) {
+      const overflow = await stage.evaluate((el) => el.scrollHeight - el.clientHeight);
+      if (overflow > 80) break;
+      const beforeCount = await page.getByTestId('theater-turn').count();
+      await demoBtn.click();
+      await expect(page.getByTestId('theater-turn')).toHaveCount(beforeCount + 1);
+      await expect(demoBtn).toBeEnabled({ timeout: 10_000 });
+    }
+    const overflowBefore = await stage.evaluate((el) => el.scrollHeight - el.clientHeight);
+    expect(overflowBefore).toBeGreaterThan(80);
+
     await stage.evaluate((el) => {
       el.scrollTop = 0;
       el.dispatchEvent(new Event('scroll'));
     });
-    await page.getByTestId('btn-trigger-offline-sse').click();
-    await expect(page.getByTestId('theater-status')).toContainText('流式演示完成', {
-      timeout: 10_000,
-    });
+    await expect(page.getByTestId('theater-status')).toContainText('回看保护中');
+
+    const countBeforeProtectedStream = await page.getByTestId('theater-turn').count();
+    await demoBtn.click();
+    await expect(page.getByTestId('theater-turn')).toHaveCount(countBeforeProtectedStream + 1);
+    await expect(demoBtn).toBeEnabled({ timeout: 10_000 });
     const scrollTopAfter = await stage.evaluate((el) => el.scrollTop);
     expect(scrollTopAfter).toBe(0);
 

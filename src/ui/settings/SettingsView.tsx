@@ -12,6 +12,17 @@ import {
   normalizeEndpointUrl,
 } from '@core/net/endpointPolicy.js';
 import type { AppRuntimePorts, SecretVaultInfo } from '@core/ports/index.js';
+import {
+  exportUnboundArchiveJson,
+  exportUnboundArchiveZip,
+  parseOpenArchiveBytes,
+} from '@core/archive/openArchive.js';
+import type { CinemaGalleryStore } from '@core/theater/cinemaDirector.js';
+import type { TavernWorkspaceStore } from '@core/theater/sessionStore.js';
+import {
+  exportUnboundThemeJson,
+  parseThemeImportJson,
+} from '@core/theme/stThemeImport.js';
 
 const ACCENT_SWATCHES = [
   { name: '陶朱', color: '#A64B3A', soft: 'rgba(166, 75, 58, 0.14)' },
@@ -23,15 +34,21 @@ const ACCENT_SWATCHES = [
 interface SettingsViewProps {
   runtime: AppRuntimePorts;
   profileStore: ModelProfileStore;
+  workspace: TavernWorkspaceStore;
+  cinemaStore: CinemaGalleryStore;
   profiles: ModelProfile[];
   onProfilesChanged: () => Promise<void>;
+  onWorkspaceReload: () => Promise<void>;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   runtime,
   profileStore,
+  workspace,
+  cinemaStore,
   profiles,
   onProfilesChanged,
+  onWorkspaceReload,
 }) => {
   const { presetId, tokens, setPresetId, updateOverrides, resetOverrides } = useTheme();
 
@@ -49,6 +66,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // Storage & vault self-test
   const [vaultInfo, setVaultInfo] = useState<SecretVaultInfo | null>(null);
   const [diagLog, setDiagLog] = useState('尚未运行读写自检');
+  const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [themeImportNotice, setThemeImportNotice] = useState<string | null>(null);
 
   useEffect(() => {
     void runtime.vault.getInfo().then(setVaultInfo);
@@ -134,6 +154,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const runStorageSelfTest = useCallback(async () => {
     try {
+      const info = vaultInfo ?? (await runtime.vault.getInfo());
+      if (!vaultInfo) setVaultInfo(info);
+
       const stamp = `verify-${Date.now()}`;
       await runtime.storage.put('m0_probe', 'ping', { stamp, note: '未完本地存储自检' });
       const readBack = await runtime.storage.get('m0_probe', 'ping');
@@ -152,13 +175,151 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       setDiagLog(
         ok
-          ? `全部通过：Storage(${runtime.storage.backendKind}) + Files(${runtime.files.backendKind}) + Vault(${vaultInfo?.backendKind ?? 'unknown'}) 往返一致`
+          ? `全部通过：Storage(${runtime.storage.backendKind}) + Files(${runtime.files.backendKind}) + Vault(${info.backendKind}) 往返一致`
           : '校验结果不匹配，请检查控制台日志',
       );
     } catch (err) {
       setDiagLog(`自检失败：${err instanceof Error ? err.message : String(err)}`);
     }
-  }, [runtime.files, runtime.storage, runtime.vault, vaultInfo?.backendKind]);
+  }, [runtime.files, runtime.storage, runtime.vault, vaultInfo]);
+
+  const triggerDownload = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const collectArchiveSnapshot = async () => {
+    const [sessions, presets, characterCards, worldBooks, regexScripts, quickReplySets, globalVars, cinemaShots] =
+      await Promise.all([
+        workspace.listSessions(),
+        workspace.listPresets(),
+        workspace.listCharacterCards(),
+        workspace.listWorldBooks(),
+        workspace.listRegexScripts(),
+        workspace.listQuickReplySets(),
+        workspace.getGlobalVars(),
+        cinemaStore.listShots(),
+      ]);
+    return {
+      sessions,
+      presets,
+      characterCards,
+      worldBooks,
+      regexScripts,
+      quickReplySets,
+      globalVars,
+      cinemaShots,
+      theme: { presetId, overrides: { customCss: tokens.customCss } },
+    };
+  };
+
+  const handleExportArchiveJson = async () => {
+    setArchiveBusy(true);
+    try {
+      const snap = await collectArchiveSnapshot();
+      const jsonText = exportUnboundArchiveJson(snap);
+      triggerDownload(
+        new Blob([jsonText], { type: 'application/json; charset=utf-8' }),
+        `unbound-archive-${Date.now()}.json`,
+      );
+      setArchiveNotice(
+        `已导出开放归档 JSON（${snap.sessions.length} 局会话 · ${snap.characterCards.length} 角色卡 · ${snap.worldBooks.length} 世界书 · 零 API Key）`,
+      );
+    } catch (err) {
+      setArchiveNotice(`导出失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setArchiveBusy(false);
+    }
+  };
+
+  const handleExportArchiveZip = async () => {
+    setArchiveBusy(true);
+    try {
+      const snap = await collectArchiveSnapshot();
+      const attachments: Array<{ path: string; bytes: Uint8Array }> = [];
+      for (const shot of snap.cinemaShots) {
+        const bytes = await cinemaStore.readShotBytes(shot);
+        if (bytes) attachments.push({ path: shot.filePath, bytes });
+      }
+      const zipBytes = exportUnboundArchiveZip(snap, attachments);
+      const zipCopy = new Uint8Array(zipBytes.byteLength);
+      zipCopy.set(zipBytes);
+      triggerDownload(
+        new Blob([zipCopy], { type: 'application/zip' }),
+        `unbound-archive-${Date.now()}.zip`,
+      );
+      setArchiveNotice(
+        `已导出便携归档 ZIP（${snap.sessions.length} 局会话 · ${attachments.length} 张本地画廊图 · 零 API Key）`,
+      );
+    } catch (err) {
+      setArchiveNotice(`ZIP 导出失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setArchiveBusy(false);
+    }
+  };
+
+  const handleImportOpenArchive = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (!file) return;
+    setArchiveBusy(true);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const parsed = parseOpenArchiveBytes(bytes);
+
+      if (parsed.kind === 'unbound-archive') {
+        const { archive, attachments, strippedCredentialKeys } = parsed;
+        for (const p of archive.presets) await workspace.savePreset(p);
+        for (const c of archive.characterCards) await workspace.saveCharacterCard(c);
+        for (const w of archive.worldBooks) await workspace.saveWorldBook(w);
+        for (const r of archive.regexScripts) await workspace.saveRegexScript(r);
+        for (const q of archive.quickReplySets) await workspace.saveQuickReplySet(q);
+        for (const s of archive.sessions) await workspace.saveSession(s);
+        if (Object.keys(archive.globalVars).length > 0) {
+          const existingVars = await workspace.getGlobalVars();
+          await workspace.saveGlobalVars({ ...existingVars, ...archive.globalVars });
+        }
+        let restoredImages = 0;
+        for (const [relPath, imgBytes] of attachments.entries()) {
+          await runtime.files.writeBytes(relPath, imgBytes);
+          restoredImages += 1;
+        }
+        if (archive.cinemaShots) {
+          for (const shot of archive.cinemaShots) {
+            await runtime.storage.put(
+              'cinema_shots',
+              shot.id,
+              shot as unknown as Record<string, unknown>,
+            );
+          }
+        }
+        await onWorkspaceReload();
+        const stripNote =
+          strippedCredentialKeys.length > 0
+            ? `（已安全剥离 ${strippedCredentialKeys.length} 项凭据字段）`
+            : '';
+        setArchiveNotice(
+          `已导入 unbound.archive.v1：${archive.sessions.length} 局会话、${archive.characterCards.length} 角色卡、${archive.worldBooks.length} 世界书、${restoredImages} 张图片${stripNote}`,
+        );
+      } else {
+        const { pkg } = parsed;
+        if (pkg.generatedPreset) {
+          await workspace.savePreset(pkg.generatedPreset);
+        }
+        await onWorkspaceReload();
+        setArchiveNotice(
+          `已导入阅境开放包（${pkg.format}）${pkg.generatedPreset ? `，已转为预设「${pkg.generatedPreset.name}」` : ''}${pkg.cinemaPreset ? ' 并读取电影风格配置' : ''}`,
+        );
+      }
+    } catch (err) {
+      setArchiveNotice(`导入失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setArchiveBusy(false);
+    }
+  };
 
   return (
     <div className="ub-container">
@@ -434,6 +595,60 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           value={tokens.customCss}
           onChange={(e) => updateOverrides({ customCss: e.target.value })}
         />
+
+        <div className="ub-row" style={{ marginTop: 10 }}>
+          <label className="ub-btn" style={{ cursor: 'pointer' }}>
+            导入酒馆 / 未完主题 (.json)
+            <input
+              type="file"
+              accept=".json"
+              style={{ display: 'none' }}
+              data-testid="input-import-theme"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.currentTarget.value = '';
+                if (!file) return;
+                try {
+                  const text = await file.text();
+                  const parsed = parseThemeImportJson(text, file.name.replace(/\.json$/i, ''));
+                  if (parsed.presetId) setPresetId(parsed.presetId);
+                  updateOverrides(parsed.overrides);
+                  setThemeImportNotice(
+                    `已应用${parsed.source === 'sillytavern-theme' ? '酒馆' : '未完'}主题「${parsed.name}」（生效 ${parsed.appliedKeys.length} 项）`,
+                  );
+                } catch (err) {
+                  setThemeImportNotice(
+                    `主题导入失败：${err instanceof Error ? err.message : String(err)}`,
+                  );
+                }
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className="ub-btn"
+            data-testid="btn-export-theme"
+            onClick={() => {
+              const json = exportUnboundThemeJson(`未完主题-${tokens.name}`, presetId, tokens);
+              triggerDownload(
+                new Blob([json], { type: 'application/json; charset=utf-8' }),
+                `unbound-theme-${presetId}.json`,
+              );
+              setThemeImportNotice('已导出当前主题包 (.json)');
+            }}
+          >
+            导出当前主题 (.json)
+          </button>
+        </div>
+        {themeImportNotice && (
+          <p
+            className="ub-muted"
+            style={{ marginTop: 8, color: 'var(--ub-accent-secondary)' }}
+            data-testid="theme-import-result"
+          >
+            {themeImportNotice}
+          </p>
+        )}
       </section>
 
       {/* Native Storage / Vault Diagnostics */}
@@ -468,6 +683,62 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <p className="ub-muted ub-mono" data-testid="storage-probe-result">
           {diagLog}
         </p>
+      </section>
+
+      {/* Slice 5: Open Portable Archive & YueJing Open Package Import */}
+      <section className="ub-card" data-testid="open-archive-section">
+        <div className="ub-card-header">
+          <div>
+            <h2 className="ub-card-title">开放归档互通（unbound.archive.v1 & 阅境开放包）</h2>
+            <p className="ub-muted">
+              导出本机全部会话分支、记忆账本、角色档案、酒馆生态资产与画廊图片；永不包含 API Key 或密钥库凭据。
+              支持导入未完 JSON/ZIP 归档以及阅境 <code>yuejing.production.v1</code> /{' '}
+              <code>yuejing.world.v1</code> 开放包。
+            </p>
+          </div>
+        </div>
+        <div className="ub-row">
+          <button
+            type="button"
+            className="ub-btn ub-btn-primary"
+            data-testid="btn-export-archive-json"
+            disabled={archiveBusy}
+            onClick={() => void handleExportArchiveJson()}
+          >
+            导出开放归档 (.json)
+          </button>
+          <button
+            type="button"
+            className="ub-btn"
+            data-testid="btn-export-archive-zip"
+            disabled={archiveBusy}
+            onClick={() => void handleExportArchiveZip()}
+          >
+            导出便携包 (.zip)
+          </button>
+          <label className="ub-btn" style={{ cursor: 'pointer' }}>
+            导入归档 / 阅境包
+            <input
+              type="file"
+              accept=".json,.zip"
+              style={{ display: 'none' }}
+              data-testid="input-import-archive"
+              onChange={(e) => {
+                void handleImportOpenArchive(e.target.files);
+                e.currentTarget.value = '';
+              }}
+            />
+          </label>
+        </div>
+        {archiveNotice && (
+          <p
+            className="ub-muted"
+            style={{ marginTop: 10, color: 'var(--ub-accent-secondary)' }}
+            data-testid="archive-import-result"
+          >
+            {archiveNotice}
+          </p>
+        )}
       </section>
     </div>
   );

@@ -1,0 +1,49 @@
+{
+  "name": "未完 Unbound 官方源",
+  "subtitle": "每本原著，在你手里都未完待续 · 纯离线跨平台互动阅读与酒馆剧场",
+  "description": "未完（Unbound）官方免费 AltStore / SideStore 订阅源。纯离线架构，无云后端，所有书库、存档与 API Key 均保留在设备本地。",
+  "identifier": "app.unbound.story.source",
+  "sourceURL": "https://raw.githubusercontent.com/wan780839395-cyber/Unbound/main/docs/altstore-source.json",
+  "website": "https://github.com/wan780839395-cyber/Unbound",
+  "iconURL": "https://raw.githubusercontent.com/wan780839395-cyber/Unbound/main/public/icons/app-icon-source.jpg",
+  "tintColor": "#A64B3A",
+  "apps": [
+    {
+      "name": "未完 Unbound",
+      "bundleIdentifier": "app.unbound.story",
+      "developerName": "Unbound Contributors",
+      "subtitle": "纯离线阅读器 × 开放酒馆生态 × 原著交互剧场",
+      "localizedDescription": "未完（Unbound）是一款纯离线跨平台互动阅读与故事剧场应用：\n• 本地导入 TXT / EPUB，长卷连续阅读与原书排版还原，支持书内搜正文与锚点书签；\n• 开放兼容 SillyTavern 预设、V1/V2/V3 角色卡、世界书、正则、快捷回复、主题扩展与 .jsonl 聊天记录；\n• 防剧透双跳原著召回、分支连续记忆账本与无损补记、非破坏性分支树、通用世界观角色档案锁定、内联命运骰子与零 OOC 电影导演生图；\n• 原生流式 SSE 零 CORS、Keychain 硬件密钥隔离与受限沙盒 iframe 卡片。",
+      "iconURL": "https://raw.githubusercontent.com/wan780839395-cyber/Unbound/main/public/icons/app-icon-source.jpg",
+      "tintColor": "#A64B3A",
+      "category": "books",
+      "versions": [
+        {
+          "version": "0.3.0",
+          "buildVersion": "3",
+          "date": "2026-12-21T10:35:00+08:00",
+          "localizedDescription": "M3 里程碑：新增书内搜正文与「回到搜索前」、去重文字锚点书签、酒馆主题扩展 JSON 导入导出、M2 全套玩法（原著防剧透双跳召回/分支记忆账本/分支树/角色防OOC锁定/命运骰子/零OOC导演生图/开放归档互通）与 AltStore/SideStore 订阅源。",
+          "downloadURL": "https://github.com/wan780839395-cyber/Unbound/releases/latest/download/Unbound-unsigned.ipa",
+          "minOSVersion": "16.6",
+          "size": 12000000
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSLocalNetworkUsageDescription": "用于连接用户主动配置的局域网本地模型或反代服务，未配置时不访问局域网。"
+        }
+      }
+    }
+  ],
+  "news": [
+    {
+      "title": "未完 Unbound 0.3.0 (M3) 发布",
+      "identifier": "unbound-release-0-3-0",
+      "caption": "全套互动阅读、开放酒馆生态、分支记忆、导演生图与书内搜索书签已就绪。",
+      "date": "2026-12-21T10:35:00+08:00",
+      "tintColor": "#A64B3A",
+      "appID": "app.unbound.story"
+    }
+  ]
+}

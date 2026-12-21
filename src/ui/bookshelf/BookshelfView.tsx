@@ -17,6 +17,11 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function firstTitleGlyph(title: string): string {
+  const clean = title.replace(/^[《「『【(\s]+/, '').trim();
+  return clean.charAt(0) || '书';
+}
+
 export const BookshelfView: React.FC<BookshelfViewProps> = ({
   books,
   bookStore,
@@ -41,7 +46,7 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
         importedCount += 1;
       }
       await onBooksChanged();
-      setNotice(`已成功导入 ${importedCount} 本本地书籍`);
+      setNotice(`已收入 ${importedCount} 本本地藏书`);
     } catch (err) {
       setNotice(`导入失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -52,22 +57,18 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
 
   return (
     <div className="ub-container">
-      <section className="ub-card" style={{ padding: 22 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 14 }}>
-          <UnboundMark size={52} />
+      {/* Quiet Soft Editorial Header */}
+      <header className="ub-editorial-hero">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          <UnboundMark size={46} />
           <div>
-            <div className="ub-badge ub-badge-accent" style={{ marginBottom: 6 }}>
-              纯离线本地书库 · M1 闭环已就绪
-            </div>
-            <h2 style={{ margin: 0, fontSize: 20, letterSpacing: '0.03em' }}>
-              每本原著，在你手里都未完待续
-            </h2>
+            <h2 className="ub-editorial-heading">书架</h2>
+            <p className="ub-muted" style={{ fontSize: 12.5 }}>
+              每本原著，在你手里都未完待续 ·{' '}
+              <span data-testid="bookshelf-count">{books.length} 本</span>
+            </p>
           </div>
         </div>
-
-        <p className="ub-muted" style={{ marginBottom: 16 }}>
-          导入本地 TXT / EPUB 随手阅读；读到任意章节，一键把已读水位带进「未完剧场」，也可以直接用酒馆角色卡与世界书自由开局。
-        </p>
 
         <div className="ub-row">
           <input
@@ -81,80 +82,91 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
           />
           <button
             type="button"
-            className="ub-btn ub-btn-primary"
+            className="ub-btn ub-btn-primary ub-btn-pill"
             disabled={importing}
             data-testid="btn-import-book"
             onClick={() => fileInputRef.current?.click()}
           >
-            {importing ? '正在导入...' : '+ 导入本地 TXT / EPUB'}
+            {importing ? '导入中…' : '+ 导入书籍'}
           </button>
-          <button type="button" className="ub-btn" onClick={onOpenTheater}>
-            进入未完剧场
-          </button>
-          <button type="button" className="ub-btn ub-btn-ghost" onClick={onOpenTavern}>
-            酒馆工坊（预设 / 角色卡 / 世界书）
+          <button type="button" className="ub-btn ub-btn-ghost" onClick={onOpenTheater}>
+            直接进剧场
           </button>
         </div>
+      </header>
 
-        {notice && (
-          <p className="ub-muted" style={{ marginTop: 10, color: 'var(--ub-accent-secondary)' }}>
+      {notice && (
+        <div className="ub-card" style={{ padding: '10px 14px' }}>
+          <p className="ub-muted" style={{ color: 'var(--ub-accent-secondary)' }}>
             {notice}
           </p>
-        )}
-      </section>
-
-      <section className="ub-card">
-        <div className="ub-card-header">
-          <h3 className="ub-card-title">本地书架</h3>
-          <span className="ub-badge" data-testid="bookshelf-count">
-            {books.length} 本
-          </span>
         </div>
+      )}
 
-        {books.length === 0 ? (
-          <p className="ub-muted">
-            书架还空着。点击上方「导入本地 TXT / EPUB」即可把原著存入本机私有存储（支持 UTF-8 / GB18030 自动断章与 foliate-js EPUB 排版）。
+      {books.length === 0 ? (
+        <section className="ub-card" style={{ padding: 26, textAlign: 'center' }}>
+          <p className="ub-prose" style={{ marginBottom: 10 }}>
+            书架还空着，先放进一本想读的 TXT 或 EPUB 吧。
           </p>
-        ) : (
-          <div className="ub-book-grid">
-            {books.map((book) => (
-              <article key={book.id} className="ub-book-card" data-testid="book-card">
-                <div className="ub-card-header" style={{ marginBottom: 6 }}>
-                  <strong style={{ fontSize: 15 }}>{book.title}</strong>
-                  <span className="ub-badge">{book.format.toUpperCase()}</span>
-                </div>
-                <p className="ub-muted" style={{ fontSize: 12.5, marginBottom: 8 }}>
-                  {book.author} · {book.chapterCount} 章 · {formatBytes(book.fileSize)}
-                  {book.encoding ? ` · ${book.encoding}` : ''}
-                </p>
-                <p className="ub-muted" style={{ fontSize: 12.5, marginBottom: 12 }}>
-                  进度：{book.progress.chapterTitle}（{Math.round((book.progress.fraction || 0) * 100)}%）
-                </p>
-                <div className="ub-row">
-                  <button
-                    type="button"
-                    className="ub-btn ub-btn-primary"
-                    data-testid="btn-open-book"
-                    onClick={() => onOpenBook(book)}
-                  >
-                    阅读并可随时入戏
-                  </button>
-                  <button
-                    type="button"
-                    className="ub-btn ub-btn-ghost"
-                    onClick={async () => {
-                      await bookStore.deleteBook(book.id);
-                      await onBooksChanged();
-                    }}
-                  >
-                    移除
-                  </button>
-                </div>
-              </article>
-            ))}
+          <p className="ub-muted" style={{ marginBottom: 18 }}>
+            普通阅读纯离线独立可用，无需配置模型；也可以直接前往「工坊」导入酒馆角色卡开局。
+          </p>
+          <div className="ub-row" style={{ justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="ub-btn ub-btn-primary ub-btn-pill"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              导入本地 TXT / EPUB
+            </button>
+            <button type="button" className="ub-btn" onClick={onOpenTavern}>
+              前往酒馆工坊
+            </button>
           </div>
-        )}
-      </section>
+        </section>
+      ) : (
+        <section className="ub-book-list" aria-label="藏书列表">
+          {books.map((book) => (
+            <article key={book.id} className="ub-book-row" data-testid="book-card">
+              <div className="ub-book-spine" aria-hidden="true">
+                <span>{firstTitleGlyph(book.title)}</span>
+                <span className="ub-book-spine-tag">{book.format.toUpperCase()}</span>
+              </div>
+
+              <div className="ub-book-info">
+                <h3 className="ub-book-title">{book.title}</h3>
+                <p className="ub-book-meta">
+                  {book.author} · {book.chapterCount} 章 · {formatBytes(book.fileSize)}
+                </p>
+                <p className="ub-book-meta" style={{ marginTop: 3 }}>
+                  已读：{book.progress.chapterTitle}（{Math.round((book.progress.fraction || 0) * 100)}%）
+                </p>
+              </div>
+
+              <div className="ub-row">
+                <button
+                  type="button"
+                  className="ub-btn ub-btn-primary"
+                  data-testid="btn-open-book"
+                  onClick={() => onOpenBook(book)}
+                >
+                  阅读
+                </button>
+                <button
+                  type="button"
+                  className="ub-btn ub-btn-ghost"
+                  onClick={async () => {
+                    await bookStore.deleteBook(book.id);
+                    await onBooksChanged();
+                  }}
+                >
+                  移除
+                </button>
+              </div>
+            </article>
+          ))}
+        </section>
+      )}
     </div>
   );
 };

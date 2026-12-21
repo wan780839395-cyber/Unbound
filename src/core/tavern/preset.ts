@@ -251,3 +251,47 @@ export function parseTavernPresetJson(rawInput: string, fallbackName = '导入�
     updatedAt: Date.now(),
   };
 }
+
+/**
+ * Toggles a prompt entry inside a preset's active order list without mutating the original.
+ */
+export function togglePresetPromptOrder(preset: TavernPreset, identifier: string): TavernPreset {
+  const nextOrder = preset.order.map((entry) =>
+    entry.identifier === identifier ? { ...entry, enabled: !entry.enabled } : entry,
+  );
+  const targetNow = nextOrder.find((e) => e.identifier === identifier)?.enabled;
+  const nextPrompts = preset.prompts.map((p) =>
+    p.identifier === identifier && targetNow !== undefined ? { ...p, enabled: targetNow } : p,
+  );
+  return {
+    ...preset,
+    order: nextOrder,
+    prompts: nextPrompts,
+    updatedAt: Date.now(),
+  };
+}
+
+/**
+ * Moves a prompt entry up (-1) or down (+1) in the preset's active order list.
+ */
+export function movePresetPromptOrder(
+  preset: TavernPreset,
+  identifier: string,
+  delta: -1 | 1,
+): TavernPreset {
+  const idx = preset.order.findIndex((e) => e.identifier === identifier);
+  if (idx === -1) return preset;
+  const targetIdx = idx + delta;
+  if (targetIdx < 0 || targetIdx >= preset.order.length) return preset;
+
+  const nextOrder = [...preset.order];
+  const [moved] = nextOrder.splice(idx, 1);
+  nextOrder.splice(targetIdx, 0, moved);
+
+  return {
+    ...preset,
+    order: nextOrder,
+    updatedAt: Date.now(),
+  };
+}
+

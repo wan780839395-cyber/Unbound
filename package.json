@@ -1,7 +1,7 @@
 {
   "name": "unbound-app",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "build:bridge": "npm --prefix native-plugins/unbound-bridge run build",
@@ -11,8 +11,10 @@
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "test:unit": "vitest run",
     "test:e2e": "playwright test",
+    "test:android:emu": "powershell -ExecutionPolicy Bypass -File scripts/test-android-emu.ps1",
     "icons:generate": "node scripts/generate-native-icons.mjs",
     "build:android:local": "powershell -ExecutionPolicy Bypass -File scripts/build-android.ps1",
+    "verify:android:emu": "powershell -ExecutionPolicy Bypass -File scripts/android-emu-smoke.ps1",
     "cap:sync": "npm run build && cap sync",
     "cap:sync:android": "npm run build && cap sync android",
     "cap:sync:ios": "npm run build && cap sync ios"

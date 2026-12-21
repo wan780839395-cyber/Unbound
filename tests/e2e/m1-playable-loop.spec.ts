@@ -61,16 +61,20 @@ function buildStoredZip(files: Array<{ name: string; data: Buffer }>): Buffer {
 }
 
 function makeTestEpubBuffer(): Buffer {
+  const styleCss = `
+    h1.centered-title { text-align: center; letter-spacing: 0.12em; margin: 1.2em 0; }
+    p.indented { text-indent: 2em; }
+  `;
   const longParas = Array.from(
     { length: 45 },
     (_, i) =>
-      `<p>第 ${i + 1} 段：长街暮雨落下，旧书肆的木门微微开启，灯火在纸页上投出温润的光影，每一页都尚未收尾。</p>`,
+      `<p class="indented">第 ${i + 1} 段：长街暮雨落下，旧书肆的木门微微开启，灯火在纸页上投出温润的光影，每一页都尚未收尾。</p>`,
   ).join('\n');
 
   const ch1 = `<?xml version="1.0" encoding="utf-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第一章</title></head><body><h1>第一章 暮雨</h1>${longParas}</body></html>`;
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第一章</title><link rel="stylesheet" type="text/css" href="style.css"/></head><body><h1 class="centered-title">第一章 暮雨</h1>${longParas}</body></html>`;
   const ch2 = `<?xml version="1.0" encoding="utf-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第二章</title></head><body><h1>第二章 归途</h1><p>雨停之后的石阶格外安静。</p></body></html>`;
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第二章</title><link rel="stylesheet" type="text/css" href="style.css"/></head><body><h1 class="centered-title">第二章 归途</h1><p class="indented">雨停之后的石阶格外安静。</p></body></html>`;
   const nav = `<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>目录</title></head><body><nav epub:type="toc"><ol><li><a href="ch1.xhtml">第一章 暮雨</a></li><li><a href="ch2.xhtml">第二章 归途</a></li></ol></nav></body></html>`;
   const opf = `<?xml version="1.0" encoding="utf-8"?>
@@ -82,6 +86,7 @@ function makeTestEpubBuffer(): Buffer {
     <meta property="dcterms:modified">2026-12-20T00:00:00Z</meta>
   </metadata>
   <manifest>
+    <item id="css" href="style.css" media-type="text/css"/>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
     <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
     <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
@@ -97,6 +102,7 @@ function makeTestEpubBuffer(): Buffer {
     { name: 'mimetype', data: Buffer.from('application/epub+zip', 'ascii') },
     { name: 'META-INF/container.xml', data: Buffer.from(container, 'utf8') },
     { name: 'OEBPS/content.opf', data: Buffer.from(opf, 'utf8') },
+    { name: 'OEBPS/style.css', data: Buffer.from(styleCss, 'utf8') },
     { name: 'OEBPS/nav.xhtml', data: Buffer.from(nav, 'utf8') },
     { name: 'OEBPS/ch1.xhtml', data: Buffer.from(ch1, 'utf8') },
     { name: 'OEBPS/ch2.xhtml', data: Buffer.from(ch2, 'utf8') },
@@ -135,11 +141,17 @@ test.describe('Unbound M1 Playable Loop', () => {
     expect(Math.abs((dockAfterScroll?.y ?? 0) + (dockAfterScroll?.height ?? 0) - 844)).toBeLessThanOrEqual(2);
   });
 
-  test('reads EPUB as one unbroken continuous receipt across chapters and supports mouse drag in paginated mode', async ({
+  test('reads EPUB as one unbroken continuous receipt across chapters and supports mouse drag in paginated mode (even on WebViews lacking Object.groupBy)', async ({
     page,
   }) => {
     const errors: string[] = [];
     page.on('pageerror', (err) => errors.push(err.message));
+
+    // Simulate Android 12 WebView / iOS 16.6 Safari lacking ES2024 Object.groupBy & Map.groupBy
+    await page.addInitScript(() => {
+      delete (Object as unknown as Record<string, unknown>).groupBy;
+      delete (Map as unknown as Record<string, unknown>).groupBy;
+    });
 
     await page.goto('/');
     await page.getByTestId('input-import-book').setInputFiles({
@@ -151,12 +163,37 @@ test.describe('Unbound M1 Playable Loop', () => {
     await expect(page.getByTestId('book-card')).toContainText('测试卷宗');
     await page.getByTestId('btn-open-book').click();
 
-    // 1. Continuous receipt scroll: Chapter 1 and Chapter 2 are seamlessly stitched in one native scroller
+    // 1. Continuous receipt scroll: Chapter 1 and Chapter 2 are seamlessly stitched with full author CSS preserved
     const receipt = page.getByTestId('epub-receipt-scroll');
     await expect(receipt).toBeVisible();
-    await expect(receipt).toContainText('第一章 暮雨');
-    await expect(receipt).toContainText('第二章 归途');
+    const frame0 = page.getByTestId('epub-section-frame-0').contentFrame();
+    const frame1 = page.getByTestId('epub-section-frame-1').contentFrame();
+    await expect(frame0.locator('h1.centered-title')).toHaveText('第一章 暮雨');
+    await expect(frame1.locator('h1.centered-title')).toHaveText('第二章 归途');
 
+    // Verify EPUB author CSS stylesheet (text-align: center + text-indent: 2em) is actually preserved!
+    const h1Align = await frame0
+      .locator('h1.centered-title')
+      .evaluate((el) => getComputedStyle(el).textAlign);
+    expect(h1Align).toBe('center');
+    const pIndent = await frame0
+      .locator('p.indented')
+      .first()
+      .evaluate((el) => parseFloat(getComputedStyle(el).textIndent));
+    expect(pIndent).toBeGreaterThan(20);
+
+    // Verify reader HUD starts hidden (zero overlap on text) and becomes solid opaque when toggled
+    await expect(page.getByTestId('reader-hud-top')).toHaveClass(/is-hidden/);
+    await page.getByTestId('btn-toggle-reader-hud').click();
+    await expect(page.getByTestId('reader-hud-bottom')).not.toHaveClass(/is-hidden/);
+    const hudBg = await page
+      .getByTestId('reader-hud-bottom')
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(hudBg).not.toBe('rgba(0, 0, 0, 0)');
+    expect(hudBg).not.toBe('transparent');
+
+    // Close HUD before scrolling so reading view is clean
+    await page.getByTestId('btn-close-reader-hud').click();
     const receiptBox = await receipt.boundingBox();
     expect(receiptBox).not.toBeNull();
     await page.mouse.move(
@@ -166,8 +203,10 @@ test.describe('Unbound M1 Playable Loop', () => {
     await page.mouse.wheel(0, 700);
     await expect.poll(() => receipt.evaluate((el) => el.scrollTop)).toBeGreaterThan(200);
 
-    // 2. Switch to paginated mode and verify horizontal mouse drag turns the page
+    // 2. Open HUD, switch to paginated mode, and verify horizontal mouse drag turns the page
+    await page.getByTestId('btn-toggle-reader-hud').click();
     await page.getByTestId('btn-toggle-epub-flow').click();
+    await page.getByTestId('btn-close-reader-hud').click();
     await expect(page.getByTestId('epub-reader-host')).toBeVisible();
     await page.waitForTimeout(500);
     const beforeDragText = await page.locator('.ub-epub-pager').textContent();
@@ -213,15 +252,17 @@ test.describe('Unbound M1 Playable Loop', () => {
     await expect(page.getByTestId('bookshelf-count')).toContainText('1 本');
     await expect(page.getByTestId('book-card')).toContainText('长夜未央');
 
-    // 2. Open TXT reader, navigate via TOC to Chapter 2, and launch Unbound Theater from reading position
+    // 2. Open TXT reader, reveal HUD, navigate via TOC to Chapter 2, and launch Unbound Theater from reading position
     await page.getByTestId('btn-open-book').click();
     await expect(page.getByTestId('book-reader-view')).toBeVisible();
     await expect(page.getByTestId('txt-reader-content')).toContainText('大雪封江');
 
+    await page.getByTestId('btn-toggle-reader-hud').click();
     await page.getByTestId('btn-toggle-toc').click();
     await page.getByTestId('reader-toc').getByRole('button', { name: '第二章 未完书肆' }).click();
     await expect(page.getByTestId('txt-reader-content')).toContainText('未曾装订的新稿');
 
+    await page.getByTestId('btn-toggle-reader-hud').click();
     await page.getByTestId('btn-enter-theater-from-reader').click();
     await expect(page.getByTestId('theater-turn').first()).toContainText('长夜未央');
     await expect(page.getByTestId('theater-turn').first()).toContainText('未曾装订的新稿');

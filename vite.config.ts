@@ -180,6 +180,9 @@ function unboundDevStreamPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [react(), unboundDevStreamPlugin()],
+  build: {
+    target: ['es2020', 'chrome89', 'safari16'],
+  },
   resolve: {
     alias: {
       '@core': path.resolve(__dirname, 'src/core'),

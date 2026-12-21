@@ -14,11 +14,40 @@ import {
   type ActivatedWorldBookEntry,
   type TavernWorldBook,
 } from '@core/tavern/worldBook.js';
+import {
+  chunkCanonText,
+  formatRecallPromptBlock,
+  recallBranchReunionQuotes,
+  runDualHopCanonRecall,
+  type CanonPassageChunk,
+  type DualHopRecallResult,
+} from './canonRecall.js';
+import {
+  formatCastDossierPromptBlock,
+  type CastDossier,
+  type StoryInteractionMode,
+} from './castDossier.js';
+import type { FateRollOutcome } from './fateDice.js';
+import {
+  formatMemoryLedgerPromptBlock,
+  INLINE_MEMORY_PROTOCOL_INSTRUCTION,
+  projectBranchMemoryState,
+  type SessionMemoryLedger,
+} from './memoryLedger.js';
 
 export interface AssemblePromptInput {
   preset: TavernPreset;
   characterCard?: TavernCharacterCard | null;
   canon?: CanonHandoff | null;
+  /** Pre-sliced spoiler-safe chunks strictly at or before `canon.chapterIndex`. */
+  canonChunks?: CanonPassageChunk[];
+  pureTavernMode?: boolean;
+  enableCanonRecall?: boolean;
+  enableMemoryLedger?: boolean;
+  memoryLedger?: SessionMemoryLedger;
+  interactionMode?: StoryInteractionMode;
+  castDossiers?: CastDossier[];
+  fateOutcome?: FateRollOutcome | null;
   worldBooks: TavernWorldBook[];
   regexScripts: TavernRegexScript[];
   history: ChatTurnMessage[];
@@ -32,6 +61,8 @@ export interface AssemblePromptInput {
 export interface AssembledPromptResult {
   messages: PromptChatMessage[];
   activatedLore: ActivatedWorldBookEntry[];
+  recallResult: DualHopRecallResult;
+  memoryFactCount: number;
   localVars: Record<string, string>;
   globalVars: Record<string, string>;
 }
@@ -94,11 +125,77 @@ export function assembleTheaterPrompt(input: AssemblePromptInput): AssembledProm
     ...(input.characterCard?.embeddedRegexScripts ?? []),
   ];
 
+  const activeCanon = input.pureTavernMode ? null : input.canon;
+  const allowCanonRecall = !input.pureTavernMode && input.enableCanonRecall !== false;
+  const allowMemoryLedger = !input.pureTavernMode && input.enableMemoryLedger !== false;
+
+  // Dual-hop spoiler-safe canon recall + branch reunion quotes (strictly isolated to current branch)
+  let recallResult: DualHopRecallResult = {
+    canonHits: [],
+    reunionHits: [],
+    bridgeTerms: [],
+  };
+  let recallBlock = '';
+  if (allowCanonRecall) {
+    const chunks =
+      input.canonChunks && input.canonChunks.length > 0
+        ? input.canonChunks
+        : activeCanon?.excerpt
+          ? chunkCanonText(activeCanon.excerpt, activeCanon.chapterIndex, activeCanon.chapterTitle)
+          : [];
+    const queryText = [lastUserMessage, lastCharMessage.slice(-400)].filter(Boolean).join('\n');
+    const canonDualHop =
+      activeCanon && chunks.length > 0
+        ? runDualHopCanonRecall({
+            chunks,
+            maxChapterIndex: activeCanon.chapterIndex,
+            queryText,
+          })
+        : { canonHits: [], bridgeTerms: [] };
+
+    const projectedClips = allowMemoryLedger
+      ? projectBranchMemoryState(input.memoryLedger).allRecallClips
+      : [];
+    const reunionHits = recallBranchReunionQuotes({
+      clips: projectedClips,
+      recentCutoffSequence: Math.max(1, input.history.length - 8),
+      actionText: lastUserMessage,
+      lastSceneTail: lastCharMessage.slice(-1600),
+    });
+
+    recallResult = {
+      canonHits: canonDualHop.canonHits,
+      reunionHits,
+      bridgeTerms: canonDualHop.bridgeTerms,
+    };
+    recallBlock = formatRecallPromptBlock(activeCanon?.bookTitle ?? null, recallResult);
+  }
+
+  // Branch-isolated continuity memory ledger + optional inline recording protocol
+  let memoryBlock = '';
+  let memoryFactCount = 0;
+  if (allowMemoryLedger) {
+    const projected = projectBranchMemoryState(input.memoryLedger);
+    memoryFactCount = projected.currentFacts.length;
+    const ledgerText = formatMemoryLedgerPromptBlock(input.memoryLedger, input.history);
+    memoryBlock = [ledgerText, INLINE_MEMORY_PROTOCOL_INSTRUCTION].filter(Boolean).join('\n\n');
+  }
+
+  // Slice 3: Cast dossiers (appearance/outfit anti-OOC lock + relationships) & Inline Fate Dice
+  const castBlock =
+    !input.pureTavernMode &&
+    ((input.castDossiers && input.castDossiers.length > 0) ||
+      (input.interactionMode && input.interactionMode !== 'roleplay'))
+      ? formatCastDossierPromptBlock(input.castDossiers, input.interactionMode ?? 'roleplay')
+      : '';
+  const fateBlock =
+    !input.pureTavernMode && input.fateOutcome ? input.fateOutcome.promptGuidance : '';
+
   const recentTexts = input.history.map((m) => m.content);
   const activatedLore = scanWorldBooks(
     effectiveWorldBooks,
     recentTexts,
-    input.canon?.excerpt ?? '',
+    activeCanon?.excerpt ?? '',
   );
 
   const loreBefore = activatedLore
@@ -158,11 +255,21 @@ export function assembleTheaterPrompt(input: AssemblePromptInput): AssembledProm
   }
 
   const promptById = new Map(input.preset.prompts.map((p) => [p.identifier, p]));
-  const charBlock = expand(buildCharBlock(input.characterCard, input.canon));
+  const charBlock = expand(buildCharBlock(input.characterCard, activeCanon));
   const personaBlock = input.persona?.trim() ? expand(`【用户身份】\n${input.persona.trim()}`) : '';
 
   const messages: PromptChatMessage[] = [];
   let emittedHistory = false;
+  let emittedSlice2Context = false;
+
+  const pushSlice2Context = () => {
+    if (emittedSlice2Context) return;
+    emittedSlice2Context = true;
+    if (recallBlock) messages.push({ role: 'system', content: recallBlock });
+    if (castBlock) messages.push({ role: 'system', content: castBlock });
+    if (memoryBlock) messages.push({ role: 'system', content: memoryBlock });
+    if (fateBlock) messages.push({ role: 'system', content: fateBlock });
+  };
 
   for (const entry of input.preset.order) {
     if (!entry.enabled) continue;
@@ -182,6 +289,7 @@ export function assembleTheaterPrompt(input: AssemblePromptInput): AssembledProm
         if (personaBlock) messages.push({ role: 'system', content: personaBlock });
         break;
       case 'chatHistory':
+        pushSlice2Context();
         messages.push(...historyMessages);
         emittedHistory = true;
         break;
@@ -196,6 +304,7 @@ export function assembleTheaterPrompt(input: AssemblePromptInput): AssembledProm
   }
 
   if (!emittedHistory) {
+    pushSlice2Context();
     messages.push(...historyMessages);
   }
 
@@ -209,6 +318,8 @@ export function assembleTheaterPrompt(input: AssemblePromptInput): AssembledProm
   return {
     messages,
     activatedLore,
+    recallResult,
+    memoryFactCount,
     localVars,
     globalVars,
   };

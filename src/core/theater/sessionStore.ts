@@ -3,8 +3,17 @@ import type { StoragePort } from '@core/ports/index.js';
 import type { TavernCharacterCard } from '@core/tavern/characterCard.js';
 import type { ChatTurnMessage } from '@core/tavern/chatJsonl.js';
 import { DEFAULT_UNBOUND_PRESET, type TavernPreset } from '@core/tavern/preset.js';
+import type { QuickReplySet } from '@core/tavern/quickReply.js';
 import type { TavernRegexScript } from '@core/tavern/regexPipeline.js';
 import type { TavernWorldBook } from '@core/tavern/worldBook.js';
+import type { CastDossier, StoryInteractionMode } from './castDossier.js';
+import type { CinemaDirectorConfig } from './cinemaDirector.js';
+import type {
+  FateBranchMomentum,
+  FateDiceConfig,
+  FateRollOutcome,
+} from './fateDice.js';
+import type { SessionMemoryLedger } from './memoryLedger.js';
 
 export interface TheaterSession {
   id: string;
@@ -15,6 +24,27 @@ export interface TheaterSession {
   presetId: string;
   characterCardId: string | null;
   enabledWorldBookIds: string[];
+  /** When true, respects original SillyTavern preset & card verbatim without Unbound canon/memory/dice injections. */
+  pureTavernMode?: boolean;
+  /** Independent toggle for spoiler-safe dual-hop book recall & reunion quote recall (default true unless pureTavernMode). */
+  enableCanonRecall?: boolean;
+  /** Independent toggle for branch-isolated continuity memory ledger (default true unless pureTavernMode). */
+  enableMemoryLedger?: boolean;
+  /** Non-destructive branch lineage metadata. */
+  parentSessionId?: string | null;
+  forkFromTurnIndex?: number | null;
+  forkLabel?: string;
+  /** Derived continuity memory ledger strictly isolated to this branch. */
+  memoryLedger?: SessionMemoryLedger;
+  /** Slice 3: Interaction mode & universal-worldview cast dossiers with anti-OOC locks. */
+  interactionMode?: StoryInteractionMode;
+  castDossiers?: CastDossier[];
+  /** Slice 3: Per-branch inline fate dice configuration & elastic momentum state. */
+  fateDiceConfig?: FateDiceConfig;
+  fateMomentum?: FateBranchMomentum;
+  lastFateOutcome?: FateRollOutcome | null;
+  /** Slice 4: Zero-OOC film director configuration for scene shots & cast portraits. */
+  cinemaConfig?: CinemaDirectorConfig;
   canon: CanonHandoff | null;
   messages: ChatTurnMessage[];
   localVars: Record<string, string>;
@@ -27,6 +57,7 @@ const PRESETS_COL = 'tavern_presets';
 const CARDS_COL = 'tavern_cards';
 const WORLDBOOKS_COL = 'tavern_worldbooks';
 const REGEX_COL = 'tavern_regex';
+const QUICK_REPLY_COL = 'tavern_quick_replies';
 const GLOBAL_VARS_COL = 'tavern_globals';
 
 export class TavernWorkspaceStore {
@@ -60,8 +91,10 @@ export class TavernWorkspaceStore {
   // --- Presets ---
   async listPresets(): Promise<TavernPreset[]> {
     const rows = await this.storage.list(PRESETS_COL);
-    const imported = rows.map((r) => r.payload as unknown as TavernPreset);
-    return [DEFAULT_UNBOUND_PRESET, ...imported];
+    const stored = rows.map((r) => r.payload as unknown as TavernPreset);
+    const customDefault = stored.find((p) => p.id === DEFAULT_UNBOUND_PRESET.id);
+    const others = stored.filter((p) => p.id !== DEFAULT_UNBOUND_PRESET.id);
+    return [customDefault ?? DEFAULT_UNBOUND_PRESET, ...others];
   }
 
   async savePreset(preset: TavernPreset): Promise<TavernPreset> {
@@ -117,6 +150,21 @@ export class TavernWorkspaceStore {
 
   async deleteRegexScript(id: string): Promise<void> {
     await this.storage.remove(REGEX_COL, id);
+  }
+
+  // --- Quick Replies ---
+  async listQuickReplySets(): Promise<QuickReplySet[]> {
+    const rows = await this.storage.list(QUICK_REPLY_COL);
+    return rows.map((r) => r.payload as unknown as QuickReplySet);
+  }
+
+  async saveQuickReplySet(set: QuickReplySet): Promise<QuickReplySet> {
+    await this.storage.put(QUICK_REPLY_COL, set.id, set as unknown as Record<string, unknown>);
+    return set;
+  }
+
+  async deleteQuickReplySet(id: string): Promise<void> {
+    await this.storage.remove(QUICK_REPLY_COL, id);
   }
 
   // --- Global Variables ---

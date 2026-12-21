@@ -21,6 +21,8 @@ declare module 'foliate-js/view.js' {
   export interface FoliateSection {
     linear?: string;
     id?: string;
+    load?: () => Promise<string>;
+    unload?: () => void;
     createDocument?: () => Promise<Document>;
     resolveHref?: (href: string) => string;
   }

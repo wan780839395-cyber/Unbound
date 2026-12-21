@@ -4,9 +4,12 @@
 
 纯离线双端原生安装包（Android 10+ APK & iOS 16.6+ 未签名 arm64 IPA），`app.unbound.story`。
 
-## 工程规范与架构决策
+## 工程规范与安装文档
 - 最高工程铁律：[AGENTS.md](AGENTS.md)
+- 产品宪章：[docs/PRODUCT_CHARTER.md](docs/PRODUCT_CHARTER.md)
 - 架构决策与里程碑台账：[docs/DECISIONS.md](docs/DECISIONS.md)
+- 双端免费安装指南（Android APK / iOS SideStore & AltStore）：[docs/INSTALL_GUIDE.md](docs/INSTALL_GUIDE.md)
+- AltStore / SideStore 官方订阅源：[docs/altstore-source.json](docs/altstore-source.json)
 
 ## 常用本地命令
 
@@ -19,8 +22,9 @@ npm run test:e2e            # Playwright 真实 Chromium E2E（含主题持久�
 npm run icons:generate      # 从方案 A 矢量图标重新生成 iOS / Android 原生图标资产
 npm run cap:sync            # 同步前端产物与插件到 android/ 和 ios/
 npm run build:android:local # Windows 本地一键构建 Android Debug & Release APK
+npm run test:android:emu    # Android 12 模拟器真原生 E2E 回归（SQLite/KeyStore/WebView 91 EPUB/Java UnboundBridge 局域网 SSE）
 ```
 
 ## 诚实验证口径
-- **本地验证通过** ≠ **云端出包成功** ≠ **真机实测通过**。
-- 每次里程碑验收均明确区分三层证据，不夸大、不混同。
+- **本地验证通过** ≠ **Android 12 模拟器通过** ≠ **出包成功** ≠ **真机实测通过**。
+- 每次里程碑验收均明确区分四层证据，不夸大、不混同。

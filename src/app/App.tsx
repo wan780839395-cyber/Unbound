@@ -2,13 +2,16 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { getRuntimePorts } from '@adapters/runtime.js';
 import { ModelProfileStore, type ModelProfile } from '@core/ai/modelProfiles.js';
 import { BookStore, type BookRecord, type CanonHandoff } from '@core/books/bookStore.js';
+import { BookBookmarkStore } from '@core/books/readerSearchBookmarks.js';
 import type { AppRuntimePorts } from '@core/ports/index.js';
 import type { TavernCharacterCard } from '@core/tavern/characterCard.js';
 import { expandTavernMacros } from '@core/tavern/macros.js';
 import { DEFAULT_UNBOUND_PRESET, type TavernPreset } from '@core/tavern/preset.js';
+import type { QuickReplySet } from '@core/tavern/quickReply.js';
 import type { TavernRegexScript } from '@core/tavern/regexPipeline.js';
 import type { TavernWorldBook } from '@core/tavern/worldBook.js';
 import { TavernWorkspaceStore, type TheaterSession } from '@core/theater/sessionStore.js';
+import { CinemaGalleryStore } from '@core/theater/cinemaDirector.js';
 import { BookshelfView } from '@ui/bookshelf/BookshelfView.js';
 import { UnboundMark } from '@ui/components/UnboundMark.js';
 import { BookReaderView } from '@ui/reader/BookReaderView.js';
@@ -28,6 +31,10 @@ const AppShell: React.FC<{ runtime: AppRuntimePorts }> = ({ runtime }) => {
     () => new BookStore(runtime.storage, runtime.files),
     [runtime.files, runtime.storage],
   );
+  const bookmarkStore = useMemo(
+    () => new BookBookmarkStore(runtime.storage),
+    [runtime.storage],
+  );
   const workspace = useMemo(
     () => new TavernWorkspaceStore(runtime.storage),
     [runtime.storage],
@@ -35,6 +42,10 @@ const AppShell: React.FC<{ runtime: AppRuntimePorts }> = ({ runtime }) => {
   const profileStore = useMemo(
     () => new ModelProfileStore(runtime.storage, runtime.vault),
     [runtime.storage, runtime.vault],
+  );
+  const cinemaStore = useMemo(
+    () => new CinemaGalleryStore(runtime.storage, runtime.files),
+    [runtime.files, runtime.storage],
   );
 
   const [books, setBooks] = useState<BookRecord[]>([]);
@@ -44,6 +55,7 @@ const AppShell: React.FC<{ runtime: AppRuntimePorts }> = ({ runtime }) => {
   const [cards, setCards] = useState<TavernCharacterCard[]>([]);
   const [worldBooks, setWorldBooks] = useState<TavernWorldBook[]>([]);
   const [regexScripts, setRegexScripts] = useState<TavernRegexScript[]>([]);
+  const [quickReplySets, setQuickReplySets] = useState<QuickReplySet[]>([]);
   const [globalVars, setGlobalVars] = useState<Record<string, string>>({});
   const [profiles, setProfiles] = useState<ModelProfile[]>([]);
 
@@ -56,12 +68,13 @@ const AppShell: React.FC<{ runtime: AppRuntimePorts }> = ({ runtime }) => {
   }, [profileStore]);
 
   const reloadWorkspace = useCallback(async () => {
-    const [sList, pList, cList, wbList, rxList, gVars] = await Promise.all([
+    const [sList, pList, cList, wbList, rxList, qrList, gVars] = await Promise.all([
       workspace.listSessions(),
       workspace.listPresets(),
       workspace.listCharacterCards(),
       workspace.listWorldBooks(),
       workspace.listRegexScripts(),
+      workspace.listQuickReplySets(),
       workspace.getGlobalVars(),
     ]);
     setSessions(sList);
@@ -69,6 +82,7 @@ const AppShell: React.FC<{ runtime: AppRuntimePorts }> = ({ runtime }) => {
     setCards(cList);
     setWorldBooks(wbList);
     setRegexScripts(rxList);
+    setQuickReplySets(qrList);
     setGlobalVars(gVars);
     setActiveSessionId((prev) =>
       prev && sList.some((s) => s.id === prev) ? prev : (sList[0]?.id ?? null),
@@ -219,6 +233,7 @@ const AppShell: React.FC<{ runtime: AppRuntimePorts }> = ({ runtime }) => {
         <BookReaderView
           book={readingBook}
           bookStore={bookStore}
+          bookmarkStore={bookmarkStore}
           onBack={() => {
             setReadingBook(null);
             void reloadBooks();
@@ -264,6 +279,9 @@ const AppShell: React.FC<{ runtime: AppRuntimePorts }> = ({ runtime }) => {
         {tab === 'theater' && (
           <TheaterView
             runtime={runtime}
+            bookStore={bookStore}
+            books={books}
+            cinemaStore={cinemaStore}
             workspace={workspace}
             profileStore={profileStore}
             sessions={sessions}
@@ -272,6 +290,7 @@ const AppShell: React.FC<{ runtime: AppRuntimePorts }> = ({ runtime }) => {
             cards={cards}
             worldBooks={worldBooks}
             regexScripts={regexScripts}
+            quickReplySets={quickReplySets}
             globalVars={globalVars}
             profiles={profiles}
             onSelectSession={setActiveSessionId}
@@ -292,6 +311,7 @@ const AppShell: React.FC<{ runtime: AppRuntimePorts }> = ({ runtime }) => {
             cards={cards}
             worldBooks={worldBooks}
             regexScripts={regexScripts}
+            quickReplySets={quickReplySets}
             globalVars={globalVars}
             onReload={reloadWorkspace}
             onStartSessionWithCard={handleStartSessionWithCard}
@@ -301,8 +321,11 @@ const AppShell: React.FC<{ runtime: AppRuntimePorts }> = ({ runtime }) => {
           <SettingsView
             runtime={runtime}
             profileStore={profileStore}
+            workspace={workspace}
+            cinemaStore={cinemaStore}
             profiles={profiles}
             onProfilesChanged={reloadProfiles}
+            onWorkspaceReload={reloadWorkspace}
           />
         )}
       </main>

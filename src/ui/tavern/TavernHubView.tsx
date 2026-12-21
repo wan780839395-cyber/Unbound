@@ -5,9 +5,15 @@ import {
 } from '@core/tavern/characterCard.js';
 import {
   DEFAULT_UNBOUND_PRESET,
+  movePresetPromptOrder,
   parseTavernPresetJson,
+  togglePresetPromptOrder,
   type TavernPreset,
 } from '@core/tavern/preset.js';
+import {
+  parseQuickReplySetJson,
+  type QuickReplySet,
+} from '@core/tavern/quickReply.js';
 import {
   parseRegexScriptsJson,
   type TavernRegexScript,
@@ -24,6 +30,7 @@ interface TavernHubViewProps {
   cards: TavernCharacterCard[];
   worldBooks: TavernWorldBook[];
   regexScripts: TavernRegexScript[];
+  quickReplySets: QuickReplySet[];
   globalVars: Record<string, string>;
   onReload: () => Promise<void>;
   onStartSessionWithCard: (card: TavernCharacterCard, greetingIndex: number) => Promise<void>;
@@ -35,18 +42,23 @@ export const TavernHubView: React.FC<TavernHubViewProps> = ({
   cards,
   worldBooks,
   regexScripts,
+  quickReplySets,
   globalVars,
   onReload,
   onStartSessionWithCard,
 }) => {
   const [notice, setNotice] = useState<string | null>(null);
+  const [expandedPresetId, setExpandedPresetId] = useState<string | null>(null);
   const [newVarKey, setNewVarKey] = useState('');
   const [newVarVal, setNewVarVal] = useState('');
+  const [qrLabel, setQrLabel] = useState('');
+  const [qrMessage, setQrMessage] = useState('');
 
   const presetRef = useRef<HTMLInputElement | null>(null);
   const cardRef = useRef<HTMLInputElement | null>(null);
   const wbRef = useRef<HTMLInputElement | null>(null);
   const regexRef = useRef<HTMLInputElement | null>(null);
+  const qrRef = useRef<HTMLInputElement | null>(null);
 
   const importPreset = async (files: FileList | null) => {
     const file = files?.[0];
@@ -55,9 +67,10 @@ export const TavernHubView: React.FC<TavernHubViewProps> = ({
       const preset = parseTavernPresetJson(await file.text(), file.name.replace(/\.json$/i, ''));
       await workspace.savePreset(preset);
       await onReload();
+      setExpandedPresetId(preset.id);
       const stripNote =
         preset.strippedCredentialKeys.length > 0
-          ? `（已自动安全剥离 ${preset.strippedCredentialKeys.length} 项内嵌凭据/连接字段）`
+          ? `（已自动剥离 ${preset.strippedCredentialKeys.length} 项内嵌凭据字段）`
           : '';
       setNotice(`已导入预设「${preset.name}」· ${preset.prompts.length} 条提示词块 ${stripNote}`);
     } catch (err) {
@@ -92,7 +105,7 @@ export const TavernHubView: React.FC<TavernHubViewProps> = ({
       const wb = parseWorldBookJson(await file.text(), file.name.replace(/\.json$/i, ''));
       await workspace.saveWorldBook(wb);
       await onReload();
-      setNotice(`已导入世界书「${wb.name}」· 共 ${wb.entries.length} 条目（无条数与字数上限）`);
+      setNotice(`已导入世界书「${wb.name}」· 共 ${wb.entries.length} 条目`);
     } catch (err) {
       setNotice(`世界书导入失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -117,6 +130,51 @@ export const TavernHubView: React.FC<TavernHubViewProps> = ({
     }
   };
 
+  const importQuickReply = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (!file) return;
+    try {
+      const set = parseQuickReplySetJson(await file.text(), file.name.replace(/\.json$/i, ''));
+      await workspace.saveQuickReplySet(set);
+      await onReload();
+      setNotice(`已导入快捷回复集「${set.name}」· ${set.items.length} 条指令`);
+    } catch (err) {
+      setNotice(`快捷回复导入失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      if (qrRef.current) qrRef.current.value = '';
+    }
+  };
+
+  const addCustomQuickReply = async () => {
+    const lbl = qrLabel.trim();
+    const msg = qrMessage.trim();
+    if (!lbl || !msg) return;
+    const customSetId = 'qrset_unbound_custom';
+    const existing = quickReplySets.find((s) => s.id === customSetId);
+    const nextItem = {
+      id: `qr_${Date.now()}`,
+      label: lbl,
+      message: msg,
+      showLabel: true,
+      raw: { label: lbl, message: msg },
+    };
+    const nextSet: QuickReplySet = existing
+      ? { ...existing, items: [...existing.items, nextItem], updatedAt: Date.now() }
+      : {
+          id: customSetId,
+          name: '我的常用快捷回复',
+          enabled: true,
+          items: [nextItem],
+          raw: {},
+          updatedAt: Date.now(),
+        };
+    await workspace.saveQuickReplySet(nextSet);
+    setQrLabel('');
+    setQrMessage('');
+    await onReload();
+    setNotice(`已添加快捷回复「${lbl}」，剧场输入框上方可直接点击追加`);
+  };
+
   const addGlobalVar = async () => {
     const k = newVarKey.trim();
     if (!k) return;
@@ -128,8 +186,21 @@ export const TavernHubView: React.FC<TavernHubViewProps> = ({
 
   return (
     <div className="ub-container">
+      <header className="ub-editorial-hero">
+        <div>
+          <h2 className="ub-editorial-heading">酒馆工坊</h2>
+          <p className="ub-muted" style={{ fontSize: 12.5 }}>
+            开放兼容 SillyTavern 角色卡、预设、世界书、正则与快捷回复 · 未知字段原样透传
+          </p>
+        </div>
+      </header>
+
       {notice && (
-        <div className="ub-card" style={{ borderColor: 'var(--ub-accent-primary)' }} data-testid="tavern-notice">
+        <div
+          className="ub-card"
+          style={{ borderColor: 'var(--ub-accent-primary)', padding: '12px 14px' }}
+          data-testid="tavern-notice"
+        >
           <p className="ub-muted" style={{ color: 'var(--ub-text-primary)' }}>
             {notice}
           </p>
@@ -140,8 +211,8 @@ export const TavernHubView: React.FC<TavernHubViewProps> = ({
       <section className="ub-card">
         <div className="ub-card-header">
           <div>
-            <h2 className="ub-card-title">酒馆角色卡（V1 / V2 / V3 JSON & PNG）</h2>
-            <p className="ub-muted">自动读取内嵌世界书、备选开场白与正则脚本，未知扩展字段原样保留。</p>
+            <h3 className="ub-card-title">角色卡（V1 / V2 / V3 JSON & PNG）</h3>
+            <p className="ub-muted">自动读取内嵌世界书、备选开场白与正则脚本。</p>
           </div>
           <div>
             <input
@@ -154,7 +225,7 @@ export const TavernHubView: React.FC<TavernHubViewProps> = ({
             />
             <button
               type="button"
-              className="ub-btn ub-btn-primary"
+              className="ub-btn ub-btn-primary ub-btn-pill"
               data-testid="btn-import-card"
               onClick={() => cardRef.current?.click()}
             >
@@ -169,7 +240,7 @@ export const TavernHubView: React.FC<TavernHubViewProps> = ({
           <div className="ub-book-grid">
             {cards.map((card) => (
               <article key={card.id} className="ub-book-card" data-testid="tavern-card-item">
-                <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 8 }}>
+                <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 10 }}>
                   {card.avatarDataUrl && (
                     <img
                       src={card.avatarDataUrl}
@@ -181,7 +252,7 @@ export const TavernHubView: React.FC<TavernHubViewProps> = ({
                     <strong>{card.name}</strong>
                     <div className="ub-muted" style={{ fontSize: 12 }}>
                       {card.specVersion.toUpperCase()}
-                      {card.embeddedWorldBook ? ` · 内嵌世界书 ${card.embeddedWorldBook.entries.length} 条` : ''}
+                      {card.embeddedWorldBook ? ` · 内嵌世界书 ${card.embeddedWorldBook.entries.length}` : ''}
                       {card.embeddedRegexScripts.length > 0 ? ` · 正则 ${card.embeddedRegexScripts.length}` : ''}
                     </div>
                   </div>
@@ -193,7 +264,7 @@ export const TavernHubView: React.FC<TavernHubViewProps> = ({
                     data-testid="btn-start-card-session"
                     onClick={() => void onStartSessionWithCard(card, 0)}
                   >
-                    以此角色开局
+                    以此开局
                   </button>
                   {card.alternateGreetings.length > 0 && (
                     <button
@@ -201,7 +272,7 @@ export const TavernHubView: React.FC<TavernHubViewProps> = ({
                       className="ub-btn"
                       onClick={() => void onStartSessionWithCard(card, 1)}
                     >
-                      备选开场 #1
+                      备选开场
                     </button>
                   )}
                   <button
@@ -221,12 +292,12 @@ export const TavernHubView: React.FC<TavernHubViewProps> = ({
         )}
       </section>
 
-      {/* Presets */}
+      {/* Presets with Visual Prompt Order & Per-Entry Toggle */}
       <section className="ub-card">
         <div className="ub-card-header">
           <div>
-            <h2 className="ub-card-title">酒馆预设（OpenAI / Chat Completion JSON）</h2>
-            <p className="ub-muted">宽容解析全部采样参数与提示词排序，自动剥离内嵌 API Key / 反代地址。</p>
+            <h3 className="ub-card-title">酒馆预设与提示词条编排</h3>
+            <p className="ub-muted">支持逐条开关提示词块与调整注入顺序，自动剥离内嵌连接凭据。</p>
           </div>
           <div>
             <input
@@ -239,45 +310,227 @@ export const TavernHubView: React.FC<TavernHubViewProps> = ({
             />
             <button
               type="button"
-              className="ub-btn ub-btn-primary"
+              className="ub-btn ub-btn-primary ub-btn-pill"
               onClick={() => presetRef.current?.click()}
             >
               + 导入预设
             </button>
           </div>
         </div>
+
         <div className="ub-list-stack">
-          {presets.map((p) => (
-            <div key={p.id} className="ub-list-row" data-testid="tavern-preset-item">
-              <div>
-                <strong>{p.name}</strong>
-                <div className="ub-muted" style={{ fontSize: 12 }}>
-                  {p.prompts.length} 条提示词 · temp={p.sampling.temperature ?? '默认'} · top_p=
-                  {p.sampling.top_p ?? '默认'}
+          {presets.map((p) => {
+            const isExpanded = expandedPresetId === p.id;
+            const promptMap = new Map(p.prompts.map((item) => [item.identifier, item]));
+            const enabledCount = p.order.filter((o) => o.enabled).length;
+
+            return (
+              <div
+                key={p.id}
+                className="ub-book-card"
+                data-testid="tavern-preset-item"
+              >
+                <div className="ub-row" style={{ justifyContent: 'space-between' }}>
+                  <div>
+                    <strong>{p.name}</strong>
+                    <div className="ub-muted" style={{ fontSize: 12 }}>
+                      已启用 {enabledCount}/{p.order.length} 项 · temp={p.sampling.temperature ?? '默认'} · top_p={p.sampling.top_p ?? '默认'}
+                    </div>
+                  </div>
+                  <div className="ub-row">
+                    <button
+                      type="button"
+                      className="ub-btn"
+                      data-testid={`btn-expand-preset-${p.id}`}
+                      onClick={() => setExpandedPresetId(isExpanded ? null : p.id)}
+                    >
+                      {isExpanded ? '收起条目' : '编排条目'}
+                    </button>
+                    {p.id !== DEFAULT_UNBOUND_PRESET.id && (
+                      <button
+                        type="button"
+                        className="ub-btn ub-btn-ghost"
+                        onClick={async () => {
+                          await workspace.deletePreset(p.id);
+                          await onReload();
+                        }}
+                      >
+                        删除
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {isExpanded && (
+                  <div className="ub-prompt-order-list" data-testid="preset-prompt-order-list">
+                    {p.order.map((entry, idx) => {
+                      const promptMeta = promptMap.get(entry.identifier);
+                      return (
+                        <div
+                          key={`${entry.identifier}-${idx}`}
+                          className={`ub-prompt-order-row ${entry.enabled ? '' : 'is-disabled'}`}
+                          data-testid="preset-prompt-row"
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <strong style={{ marginRight: 6 }}>
+                              {promptMeta?.name || entry.identifier}
+                            </strong>
+                            <span className="ub-mono" style={{ color: 'var(--ub-text-muted)' }}>
+                              {promptMeta?.marker ? '[槽位]' : `[${promptMeta?.role ?? 'system'}]`}
+                            </span>
+                          </div>
+                          <div className="ub-row" style={{ gap: 5, flexShrink: 0 }}>
+                            <button
+                              type="button"
+                              className="ub-mini-btn"
+                              disabled={idx === 0}
+                              aria-label="上移"
+                              onClick={async () => {
+                                await workspace.savePreset(
+                                  movePresetPromptOrder(p, entry.identifier, -1),
+                                );
+                                await onReload();
+                              }}
+                            >
+                              ↑
+                            </button>
+                            <button
+                              type="button"
+                              className="ub-mini-btn"
+                              disabled={idx === p.order.length - 1}
+                              aria-label="下移"
+                              onClick={async () => {
+                                await workspace.savePreset(
+                                  movePresetPromptOrder(p, entry.identifier, 1),
+                                );
+                                await onReload();
+                              }}
+                            >
+                              ↓
+                            </button>
+                            <button
+                              type="button"
+                              className="ub-mini-btn"
+                              data-testid={`btn-toggle-prompt-${entry.identifier}`}
+                              onClick={async () => {
+                                await workspace.savePreset(
+                                  togglePresetPromptOrder(p, entry.identifier),
+                                );
+                                await onReload();
+                              }}
+                            >
+                              {entry.enabled ? '开' : '关'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Quick Replies */}
+      <section className="ub-card">
+        <div className="ub-card-header">
+          <div>
+            <h3 className="ub-card-title">快捷回复（Quick Replies）</h3>
+            <p className="ub-muted">启用后显示在剧场输入框上方，点按即安全填入/追加草稿。</p>
+          </div>
+          <div>
+            <input
+              ref={qrRef}
+              type="file"
+              accept=".json"
+              style={{ display: 'none' }}
+              data-testid="input-import-qr"
+              onChange={(e) => void importQuickReply(e.target.files)}
+            />
+            <button
+              type="button"
+              className="ub-btn ub-btn-primary ub-btn-pill"
+              onClick={() => qrRef.current?.click()}
+            >
+              + 导入快捷回复 JSON
+            </button>
+          </div>
+        </div>
+
+        <div className="ub-row" style={{ marginBottom: 12 }}>
+          <input
+            className="ub-input"
+            style={{ flex: '1 1 120px' }}
+            data-testid="input-qr-label"
+            placeholder="按钮短名（如：推进一幕）"
+            value={qrLabel}
+            onChange={(e) => setQrLabel(e.target.value)}
+          />
+          <input
+            className="ub-input"
+            style={{ flex: '2 1 200px' }}
+            data-testid="input-qr-message"
+            placeholder="填入草稿的指令正文"
+            value={qrMessage}
+            onChange={(e) => setQrMessage(e.target.value)}
+          />
+          <button
+            type="button"
+            className="ub-btn"
+            data-testid="btn-add-qr"
+            onClick={() => void addCustomQuickReply()}
+          >
+            添加
+          </button>
+        </div>
+
+        {quickReplySets.length === 0 ? (
+          <p className="ub-muted">尚未配置快捷回复集。</p>
+        ) : (
+          <div className="ub-list-stack">
+            {quickReplySets.map((set) => (
+              <div key={set.id} className="ub-list-row" data-testid="tavern-qr-set">
+                <div>
+                  <strong>{set.name}</strong>
+                  <div className="ub-muted" style={{ fontSize: 12 }}>
+                    {set.items.length} 条指令：{set.items.map((i) => i.label).slice(0, 4).join(' / ')}
+                  </div>
+                </div>
+                <div className="ub-row">
+                  <button
+                    type="button"
+                    className={`ub-btn ${set.enabled ? 'ub-btn-secondary' : 'ub-btn-ghost'}`}
+                    onClick={async () => {
+                      await workspace.saveQuickReplySet({ ...set, enabled: !set.enabled });
+                      await onReload();
+                    }}
+                  >
+                    {set.enabled ? '已启用' : '已停用'}
+                  </button>
+                  <button
+                    type="button"
+                    className="ub-btn ub-btn-ghost"
+                    onClick={async () => {
+                      await workspace.deleteQuickReplySet(set.id);
+                      await onReload();
+                    }}
+                  >
+                    删除
+                  </button>
                 </div>
               </div>
-              {p.id !== DEFAULT_UNBOUND_PRESET.id && (
-                <button
-                  type="button"
-                  className="ub-btn ub-btn-ghost"
-                  onClick={async () => {
-                    await workspace.deletePreset(p.id);
-                    await onReload();
-                  }}
-                >
-                  删除
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* World Books */}
       <section className="ub-card">
         <div className="ub-card-header">
           <div>
-            <h2 className="ub-card-title">世界书 / Lorebook</h2>
+            <h3 className="ub-card-title">世界书 / Lorebook</h3>
             <p className="ub-muted">支持常驻条目、主次关键词逻辑、正则触发与深度插入。</p>
           </div>
           <div>
@@ -291,7 +544,7 @@ export const TavernHubView: React.FC<TavernHubViewProps> = ({
             />
             <button
               type="button"
-              className="ub-btn ub-btn-primary"
+              className="ub-btn ub-btn-primary ub-btn-pill"
               onClick={() => wbRef.current?.click()}
             >
               + 导入世界书
@@ -342,7 +595,7 @@ export const TavernHubView: React.FC<TavernHubViewProps> = ({
       <section className="ub-card">
         <div className="ub-card-header">
           <div>
-            <h2 className="ub-card-title">酒馆正则脚本</h2>
+            <h3 className="ub-card-title">酒馆正则脚本</h3>
             <p className="ub-muted">支持仅显示（markdownOnly）与仅提示词（promptOnly）双管线。</p>
           </div>
           <div>
@@ -356,7 +609,7 @@ export const TavernHubView: React.FC<TavernHubViewProps> = ({
             />
             <button
               type="button"
-              className="ub-btn ub-btn-primary"
+              className="ub-btn ub-btn-primary ub-btn-pill"
               onClick={() => regexRef.current?.click()}
             >
               + 导入正则 JSON
@@ -404,9 +657,9 @@ export const TavernHubView: React.FC<TavernHubViewProps> = ({
       </section>
 
       <section className="ub-card">
-        <h2 className="ub-card-title" style={{ marginBottom: 10 }}>
+        <h3 className="ub-card-title" style={{ marginBottom: 10 }}>
           全局变量（&#123;&#123;getglobalvar::key&#125;&#125;）
-        </h2>
+        </h3>
         <div className="ub-row" style={{ marginBottom: 10 }}>
           <input
             className="ub-input"
